@@ -7,6 +7,7 @@ from .heartbeat import HeartbeatMonitor
 from .email_sender import send_email
 from .logger import get_logger
 from .chat_manager import ChatManager
+from .message_streamer import MessageStreamer
 
 # 添加项目根目录到Python路径
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,6 +35,9 @@ class WebSocketServer:
         self.heartbeat.on_send_email = self._heartbeat_send_email
         self._current_websocket = None
         self.logger = get_logger()
+        
+        # 初始化消息流式输出器
+        self.message_streamer = MessageStreamer(self.logger)
         
         # 初始化聊天管理器
         try:
@@ -134,7 +138,63 @@ class WebSocketServer:
             )
             
             if bot_reply:
-                # 发送回复
+                # 使用流式输出发送回复
+                await self._stream_send_reply(websocket, user_qq, bot_reply)
+        
+        except Exception as e:
+            self.logger.error(f"处理私聊出错: {e}")
+    
+    async def _stream_send_reply(self, websocket, user_qq: int, bot_reply: str) -> None:
+        """
+        流式发送回复消息
+        
+        将回复分句输出，模拟正常打字速度
+        
+        Args:
+            websocket: WebSocket连接
+            user_qq: 用户QQ号
+            bot_reply: 机器人回复文本
+        """
+        try:
+            sentences = self.message_streamer.split_sentences(bot_reply)
+            
+            if not sentences:
+                self.logger.warning(f"回复消息分割为空 [{user_qq}]")
+                return
+            
+            print(f"[WebSocket] [{user_qq}] 开始流式发送回复，共 {len(sentences)} 句")
+            self.logger.info(f"开始流式发送回复 [{user_qq}]: {len(sentences)} 句")
+            
+            for i, sentence in enumerate(sentences):
+                # 计算延迟
+                delay = self.message_streamer.calculate_delay(sentence)
+                
+                # 构建消息
+                reply = {
+                    "action": "send_private_msg",
+                    "params": {
+                        "user_id": user_qq,
+                        "message": sentence
+                    }
+                }
+                
+                # 发送消息
+                await websocket.send(json.dumps(reply, ensure_ascii=False))
+                
+                print(f"[WebSocket] [{user_qq}] 发送第 {i+1}/{len(sentences)} 句: '{sentence}' (延迟: {delay:.2f}s)")
+                self.logger.debug(f"已发送 [{user_qq}] {i+1}/{len(sentences)}: '{sentence}'")
+                
+                # 等待延迟时间后发送下一句
+                if i < len(sentences) - 1:  # 最后一句不需要等待
+                    await asyncio.sleep(delay)
+            
+            print(f"[WebSocket] [{user_qq}] 流式发送完成")
+            self.logger.info(f"流式发送完成 [{user_qq}]: {bot_reply[:50]}")
+        
+        except Exception as e:
+            self.logger.error(f"流式发送回复失败 [{user_qq}]: {e}")
+            # 降级处理：一次性发送整个回复
+            try:
                 reply = {
                     "action": "send_private_msg",
                     "params": {
@@ -143,11 +203,9 @@ class WebSocketServer:
                     }
                 }
                 await websocket.send(json.dumps(reply, ensure_ascii=False))
-                print(f"[WebSocket] 私聊回复已发送: [{user_qq}]")
-                self.logger.info(f"已发送私聊回复 [{user_qq}]: {bot_reply[:50]}")
-        
-        except Exception as e:
-            self.logger.error(f"处理私聊出错: {e}")
+                self.logger.warning(f"已降级为一次性发送 [{user_qq}]")
+            except Exception as e2:
+                self.logger.error(f"降级发送也失败 [{user_qq}]: {e2}")
     
     def _extract_text_message(self, message_data: dict) -> str:
         """
