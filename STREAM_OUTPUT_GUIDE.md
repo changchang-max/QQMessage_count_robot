@@ -25,7 +25,7 @@ class MessageStreamer:
     
     @staticmethod
     def split_sentences(text: str) -> List[str]
-        """按 。！？ 或换行符分割句子"""
+        """按 。！？ 或换行符分割句子（连续标点符号视为整体）"""
     
     @staticmethod
     def calculate_delay(sentence: str) -> float
@@ -35,7 +35,11 @@ class MessageStreamer:
         """异步流式输出消息生成器"""
 ```
 
-**延迟计算逻辑：**
+**分句规则**（v1.1 更新）：
+- 连续相同的标点符号（如 `？？？`）视为一个整体
+- 不同的标点符号作为分割点
+- 保留分割符
+- 按换行符分行
 - 基础延迟 = 句子长度 × 0.1 秒
 - 范围限制 = [0.5秒, 5.0秒]
 - 随机波动 = ±0.3秒

@@ -57,6 +57,7 @@ class MessageStreamer:
         
         规则：
         - 以 。！？ 或换行符结尾为一个句子
+        - 连续相同的标点符号（如 ？？？）视为一个整体
         - 保留分割符
         - 忽略空字符串
         
@@ -79,8 +80,9 @@ class MessageStreamer:
                 continue
             
             # 对每一行，按标点符号分割
-            # 使用正则表达式保留分割符
-            parts = re.split(r'([。！？])', line)
+            # 但要将连续的相同标点符号保留在一起
+            # 使用正则表达式匹配连续的标点符号
+            parts = re.split(r'([。！？]+)', line)
             
             current_sentence = ""
             for i, part in enumerate(parts):
@@ -89,8 +91,8 @@ class MessageStreamer:
                 
                 current_sentence += part
                 
-                # 如果是标点符号或者到了最后，则完成一个句子
-                if part in '。！？':
+                # 如果是标点符号组（一个或多个），则完成一个句子
+                if re.match(r'^[。！？]+$', part):
                     if current_sentence.strip():
                         sentences.append(current_sentence.strip())
                     current_sentence = ""
