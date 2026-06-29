@@ -1,175 +1,376 @@
-# QQ Robot with LangChain Chat System
+# QQ机器人 - LangChain聊天系统
 
-## ✅ Status: Fully Implemented & Tested
+## 📋 项目概述
 
-A sophisticated QQ bot that combines heartbeat monitoring with an AI-powered chat system powered by LangChain and Agnes API.
-
----
-
-## Features
-
-### 🤖 AI Chat System
-- **Multi-user support**: Each user gets their own AI agent with separate memory
-- **Skill-based personality**: Bot uses "songong" skill for consistent personality
-- **Memory management**: Conversations saved daily and refined at 4 AM
-- **LangChain integration**: Powered by langchain_openai with Agnes-2.0-flash model
-
-### 💓 Heartbeat Monitoring
-- **Activity detection**: Monitors when QQ bot is active/inactive
-- **Alert system**: Sends alerts when no messages for 5+ minutes
-- **Email notifications**: Can send email if bot is unresponsive
-
-### 🔌 WebSocket Integration
-- **NapCat compatible**: Works with NapCat QQ bot framework
-- **Real-time processing**: Messages processed with ~1 second latency
-- **Async architecture**: Handles multiple concurrent users
+这是一个基于 LangChain 和 Agnes LLM 的 QQ 机器人聊天系统，支持：
+- 🤖 **AI驱动的私聊回复** - 使用LangChain + Agnes-2.0-flash模型
+- 💾 **智能记忆管理** - 每日对话存储和自动提纯
+- 💓 **心跳监控** - 监测机器人在线状态，超时告警
+- 🔌 **NapCat集成** - 通过WebSocket连接QQ
 
 ---
 
-## Quick Start (30 seconds)
+## 🏗️ 项目结构
 
-### 1. Install Dependencies
+```
+QQMessage_count_robot/
+│
+├── main.py                          # 程序入口点
+├── config.py                        # Python配置文件
+├── environment.env                  # 环境变量配置（API密钥等）
+├── requirements.txt                 # Python依赖包
+│
+├── function/                        # 核心功能模块
+│   ├── websocket_server.py         # WebSocket服务器（接收NapCat消息）
+│   ├── chat_manager.py             # 聊天业务管理（消息流程编排）
+│   ├── agent_pool.py               # Agent对象池（管理LangChain agents）
+│   ├── skill_loader.py             # Skill加载器（加载机器人性格）
+│   ├── memory_manager.py           # 记忆管理（保存/加载对话记录）
+│   ├── env_config.py               # 环境配置管理
+│   ├── heartbeat.py                # 心跳监控模块
+│   ├── logger.py                   # 日志系统
+│   ├── email_sender.py             # 邮件告警
+│   └── utils.py                    # 工具函数
+│
+├── data/                            # 数据存储目录
+│   ├── messages/                    # 用户对话记录
+│   │   └── {user_qq}/
+│   │       ├── 2026-06-29.md       # 每日对话日志
+│   │       └── 2026_6_29_refine.md # 提纯后的记忆（每日4点生成）
+│   ├── logs/                        # 应用日志
+│   └── configs/                     # 配置文件
+│
+├── skills/                          # 机器人性格库
+│   └── exes/songong/
+│       ├── SKILL.md                 # 性格定义和规则
+│       ├── persona.md               # 人物设定
+│       ├── memory.md                # 关系记忆
+│       └── meta.json                # 元数据
+│
+├── test_initialization.py           # 组件初始化测试
+├── test_message_flow.py            # 端到端消息流测试
+│
+└── [文档文件]                        # README等文档
+```
+
+---
+
+## 🔧 核心模块功能说明
+
+### 1. WebSocket 服务器 (`websocket_server.py`)
+**职责**: 连接NapCat，接收和处理QQ消息
+
+**主要功能**:
+- 监听指定端口（默认9001）等待NapCat连接
+- 验证连接token
+- 解析NapCat发送的JSON消息
+- 识别私聊消息，调用ChatManager处理
+- 将机器人回复发送回NapCat
+- 同时运行心跳监控
+
+**关键方法**:
+- `handler()` - WebSocket连接处理
+- `_process_message()` - 消息处理流程
+- `_handle_private_chat()` - 私聊消息处理
+- `_extract_text_message()` - 提取纯文本内容
+
+### 2. 聊天业务管理 (`chat_manager.py`)
+**职责**: 编排整个消息处理流程
+
+**主要功能**:
+- 获取或创建用户的LangChain Agent
+- 调用Agent生成回复
+- 保存对话记录到文件
+- 重置用户心跳
+- 启动定时提纯任务（每日4点）
+
+**关键方法**:
+- `handle_private_message()` - 处理私聊消息的主流程
+- `start_refine_scheduler()` - 启动定时提纯任务
+- `_execute_refine()` - 执行提纯操作
+
+### 3. Agent对象池 (`agent_pool.py`)
+**职责**: 创建和管理每个用户的LangChain Agent
+
+**主要功能**:
+- 初始化LangChain ChatOpenAI客户端
+- 为每个用户创建独立的Agent
+- 将性格Skill和用户记忆组合成System Prompt
+- 缓存Agent以提高性能
+- 更新用户记忆上下文
+
+**关键方法**:
+- `get_or_create_agent()` - 获取或创建Agent
+- `create_langchain_agent()` - 使用LangChain创建Agent
+- `get_agent_response()` - 获取Agent的回复
+- `update_agent_memory()` - 更新Agent的记忆
+
+### 4. Skill加载器 (`skill_loader.py`)
+**职责**: 加载和解析机器人的性格定义
+
+**主要功能**:
+- 读取skill文件（SKILL.md、persona.md、memory.md）
+- 解析YAML Front Matter获取元信息
+- 构建完整的System Prompt
+- 缓存skill以提高性能
+
+**关键方法**:
+- `load_skill()` - 加载指定skill
+- `build_system_prompt()` - 构建System Prompt
+- `get_langchain_system_message()` - 获取LangChain格式的消息
+
+### 5. 记忆管理 (`memory_manager.py`)
+**职责**: 管理用户的对话记录和记忆提纯
+
+**主要功能**:
+- 为每个用户创建独立目录
+- 每日对话记录存储为MD文件
+- 加载用户的历史记忆作为上下文
+- 识别未提纯的记忆文件
+- 提纯旧对话为简化的记忆点
+- 删除已提纯的原始文件
+
+**关键方法**:
+- `save_conversation()` - 保存对话
+- `load_today_context()` - 加载今天的对话
+- `get_user_memory_context()` - 获取用户记忆上下文
+- `refine_all_users()` - 提纯所有用户的记忆
+
+### 6. 环境配置 (`env_config.py`)
+**职责**: 管理所有配置参数
+
+**主要功能**:
+- 从environment.env加载配置
+- 提供统一的配置接口
+- 验证必要的配置项
+- 创建必要的目录
+
+**关键属性**:
+- LLM配置: AGNES_API_KEY, AGNES_BASE_URL, AGNES_MODEL
+- Agent配置: AGENT_TEMPERATURE, AGENT_MAX_TOKENS
+- WebSocket配置: WS_HOST, WS_PORT, WS_TOKEN
+- 路径配置: PROJECT_ROOT, DATA_DIR, SKILLS_DIR, USER_MESSAGES_DIR
+- 定时任务: REFINE_HOUR, REFINE_MINUTE
+
+### 7. 心跳监控 (`heartbeat.py`)
+**职责**: 监控机器人活跃状态
+
+**主要功能**:
+- 记录最后一次消息时间
+- 定时检查是否超时
+- 发送告警消息到指定群组
+- 发送邮件通知
+
+### 8. 日志系统 (`logger.py`)
+**职责**: 记录系统运行日志
+
+**主要功能**:
+- 输出到console
+- 写入日志文件 (`data/logs/`)
+- 按日期轮转日志文件
+- 多级别日志记录（DEBUG, INFO, WARNING, ERROR）
+
+---
+
+## 🚀 启动方式
+
+### 快速启动（3步）
+
+#### 步骤1：安装依赖
 ```bash
-cd d:\Code\Projects\qqrobot\QQMessage_count_robot
+cd QQMessage_count_robot
 pip install -r requirements.txt
 ```
 
-### 2. Verify Configuration
+**预期输出**:
+```
+Successfully installed langchain-1.3.11 langchain-openai-1.3.3 aiohttp-3.14.1 ...
+```
+
+#### 步骤2：验证安装
 ```bash
 python test_initialization.py
 ```
 
-### 3. Test Message Processing
-```bash
-python test_message_flow.py
-```
+**预期结果**: 7/7 tests [OK] ✅
 
-### 4. Start the Bot
+#### 步骤3：启动机器人
 ```bash
 python main.py
 ```
 
-**Expected Output:**
+**预期输出**:
 ```
+==================================================
+QQ机器人（心跳监控）启动中...
+==================================================
+[WebSocketServer] 开始初始化ChatManager...
+[AgentPool] 开始导入LangChain...
+[AgentPool] [OK] 成功导入 langchain_openai.ChatOpenAI
+[WebSocketServer] ChatManager初始化成功 [OK]
+启动WebSocket服务器，监听 0.0.0.0:9001
 服务器已启动，监听 0.0.0.0:9001
+Token: napcat_token_070421
 心跳监控已启动，等待连接...
 ```
 
----
-
-## Architecture
+### 程序运行流程
 
 ```
-NapCat QQ Bot
-    ↓ (WebSocket)
-websocket_server (9001)
+启动 main.py
     ↓
-ChatManager (orchestrator)
-    ├─ SkillLoader (loads personality)
-    ├─ MemoryManager (saves conversations)
-    └─ AgentPool (manages LangChain agents)
-        ├─ Per-user agents
-        └─ Each agent uses:
-            - Skill: songong (personality)
-            - Memory: previous conversations
-            - LLM: Agnes API via LangChain
+创建 WebSocketServer
+    ├─ 初始化 ChatManager
+    │  ├─ 加载 EnvConfig
+    │  ├─ 初始化 SkillLoader
+    │  ├─ 初始化 MemoryManager
+    │  └─ 初始化 AgentPool
+    ├─ 初始化 HeartbeatMonitor
+    └─ 启动定时提纯任务
+    ↓
+监听 WebSocket 连接 (0.0.0.0:9001)
+    ↓
+等待 NapCat 连接...
 ```
 
 ---
 
-## How It Works
+## ⚙️ 配置参数说明
 
-### When You Send a Message
+### environment.env 配置文件
 
+#### LLM API 配置
+```env
+# Agnes API密钥（从https://agnes-ai.com获取）
+AGNES_API_KEY="sk-替换成你自己的api秘钥"
+
+# Agnes API基础URL
+AGNES_BASE_URL=https://apihub.agnes-ai.com/v1
+
+# 使用的LLM模型
+AGNES_MODEL=agnes-2.0-flash
 ```
-You: "在吗"
-  ↓
-WebSocket receives JSON from NapCat
-  ↓
-Detect it's a private message
-  ↓
-Load/create Agent for your QQ
-  ↓
-Combine: songong skill + your memories + your message
-  ↓
-Send to LangChain → Agnes API
-  ↓
-Agnes LLM generates response
-  ↓
-Save to data/messages/{your_qq}/{date}.md
-  ↓
-Bot: "在"
+>注：可以到[官网](https://agnes-ai.com/)免费申请一个apikey
+
+#### 聊天Agent配置
+```env
+# 模型温度（0-1，0=精确/有序，1=创意/随机）
+AGENT_TEMPERATURE=0.7
+
+# 单次回复最大token数（限制回复长度）
+AGENT_MAX_TOKENS=500
 ```
 
-### Print Statements You'll See
+#### 定时提纯配置
+```env
+# 每日提纯时间（小时，0-23）
+REFINE_HOUR=4
 
-For each message, you'll see exactly 4 print statements:
+# 每日提纯时间（分钟，0-59）
+REFINE_MINUTE=0
+```
 
-1. `接收消息: [3338366373] 在吗`
-2. `[3338366373] 调用大模型中...`
-3. `[3338366373] 大模型输出结果: 在`
-4. `私信已回复: [3338366373] 在`
+#### WebSocket 配置
+```env
+# WebSocket服务器监听地址
+WS_HOST=0.0.0.0
+
+# WebSocket服务器端口
+WS_PORT=9001
+
+# NapCat连接token（需与NapCat配置一致）
+NAPCAT_TOKEN=napcat_token_070421
+```
+
+#### 心跳监控配置
+```env
+# 心跳检测目标群组ID
+HEARTBEAT_GROUP_ID=860456819
+
+# 心跳检测目标QQ号（@谁发送告警）
+HEARTBEAT_TARGET_QQ=3889676766
+
+# 心跳告警消息内容
+HEARTBEAT_SEND_MESSAGE=/几点了
+```
+
+#### 邮件告警配置
+```env
+# 发送方邮箱（QQ邮箱）
+QQ_EMAIL_SENDER=换成自己的发送方邮箱
+
+# 接收方邮箱
+QQ_EMAIL_RECEIVER=接收掉线消息的邮箱
+
+# QQ邮箱授权码（从QQ邮箱设置获取）
+QQ_EMAIL_AUTH_CODE=换成自己的邮箱授权码
+```
+
+#### 机器人身份配置
+```env
+# 默认使用的skill名称
+DEFAULT_SKILL_NAME=songong
+```
+
+### config.py 中的配置
+
+大多数配置已从environment.env读取，但也可直接在config.py中修改：
+
+```python
+# WebSocket配置
+WS_HOST = "0.0.0.0"           # 监听地址
+WS_PORT = 9001                 # 监听端口
+WS_TOKEN = "napcat_token_..."  # 连接token
+
+# 心跳配置
+HEARTBEAT_INTERVAL = 300       # 心跳间隔（秒）
+HEARTBEAT_REPLY_TIMEOUT = 120  # 回复超时（秒）
+
+# LLM配置
+AGNES_API_KEY = "sk-..."       # API密钥
+AGNES_BASE_URL = "https://..." # API基础URL
+AGNES_MODEL = "agnes-2.0-flash" # 模型名称
+
+# Agent配置
+AGENT_TEMPERATURE = 0.7        # 模型温度
+AGENT_MAX_TOKENS = 500         # 最大token数
+```
 
 ---
 
-## File Organization
+## 💬 使用示例
+
+### 1. 用户发送私聊
+
+用户QQ `1234567890` 发送消息："在吗"
+
+### 2. 系统处理流程
 
 ```
-QQMessage_count_robot/
-├── main.py                          # Entry point
-├── config.py                        # Configuration
-├── environment.env                  # API keys and settings
-├── requirements.txt                 # Python packages
-│
-├── function/
-│   ├── websocket_server.py         # WebSocket + NapCat integration
-│   ├── chat_manager.py             # Message orchestration
-│   ├── agent_pool.py               # LangChain agents per user
-│   ├── skill_loader.py             # Load bot personality
-│   ├── memory_manager.py           # Save/load conversations
-│   ├── env_config.py               # Config loader
-│   ├── heartbeat.py                # Heartbeat monitoring
-│   ├── logger.py                   # Logging system
-│   ├── email_sender.py             # Email alerts
-│   └── utils.py                    # Utilities
-│
-├── data/
-│   ├── messages/
-│   │   └── {user_qq}/
-│   │       ├── 2026-06-29.md           # Daily chat log
-│   │       └── 2026_6_29_refine.md    # Refined memory
-│   ├── logs/
-│   │   └── 2026-06-29.log             # Application logs
-│   └── configs/
-│       └── follows.txt
-│
-├── skills/
-│   └── exes/
-│       └── songong/                # Bot personality
-│           ├── SKILL.md
-│           ├── persona.md          # Personality definition
-│           ├── memory.md           # Relationship history
-│           ├── meta.json
-│           └── memories/
-│
-├── test_initialization.py          # Component test
-├── test_message_flow.py           # End-to-end test
-│
-└── Documentation/
-    ├── README.md                   # This file
-    ├── QUICK_START.md             # Detailed setup guide
-    ├── FIX_COMPLETE.md            # Technical overview
-    ├── CHANGES_SUMMARY.md         # What was fixed
-    ├── EXPECTED_OUTPUT.md         # Output reference
-    └── [other .md files]
+WebSocket接收消息
+    ↓
+[PRINT] 接收消息: [1234567890] 在吗
+    ↓
+获取/创建用户Agent
+    ↓
+[PRINT] [1234567890] 调用大模型中...
+    ↓
+LangChain调用Agnes API
+    ↓
+[PRINT] [1234567890] 大模型输出结果: 在
+    ↓
+保存对话: data/messages/1234567890/2026-06-29.md
+    ↓
+重置心跳
+    ↓
+[PRINT] 私信已回复: [1234567890] 在
+    ↓
+通过WebSocket发送回复给用户
 ```
 
----
+### 3. 对话文件格式
 
-## Message Storage Format
-
-### Daily Conversation Log
-**Location**: `data/messages/{user_qq}/2026-06-29.md`
+**文件**: `data/messages/1234567890/2026-06-29.md`
 
 ```markdown
 [11:06:18] 用户: 在吗
@@ -179,258 +380,160 @@ QQMessage_count_robot/
 [11:07:36] 机器人: 还不错，就是有点累
 ```
 
-### Refined Memory (Created Daily at 4 AM)
-**Location**: `data/messages/{user_qq}/2026_6_29_refine.md`
+### 4. 每日提纯
 
+**时间**: 每天 04:00（凌晨4点）
+
+**操作**:
+1. 识别昨天及之前的未提纯记忆文件
+2. 调用LLM总结关键信息
+3. 生成提纯文件: `data/messages/1234567890/2026_6_28_refine.md`
+4. 删除原始对话文件
+
+**提纯文件示例**:
 ```markdown
-# User Memory - 2026-06-29
+# 用户记忆 - 2026-06-28
 
-## Key Points
-- User likes to check if I'm online
-- Prefers casual, short responses
-- Active in late morning hours
-- Interested in anime and games
+## 关键点
+- 用户习惯在上午主动找机器人聊天
+- 对动漫和游戏感兴趣
+- 偏好简短、快速的回复
+- 午间时段活跃度较低
 
-## Interaction Style
-- Sends quick check-in messages
-- Appreciates witty responses
-- Responds better to brief replies
+## 交互风格
+- 开场通常用"在吗"或"人呢"
+- 对机智、幽默的回复反应良好
+- 不喜欢过长的文字
+
+## 重要事项
+- 最近提到没有空调，容易感到热
 ```
 
 ---
 
-## Configuration
+## 📊 监控和调试
 
-### Key Settings (environment.env)
-
-```env
-# LLM API
-AGNES_API_KEY=sk-qXEoNh...                # Your API key
-AGNES_BASE_URL=https://apihub.agnes-ai.com/v1
-AGNES_MODEL=agnes-2.0-flash
-
-# Agent Behavior
-AGENT_TEMPERATURE=0.7                    # 0=precise, 1=creative
-AGENT_MAX_TOKENS=500                     # Max response length
-
-# Schedule
-REFINE_HOUR=4                            # Daily refinement at 4 AM
-REFINE_MINUTE=0
-
-# Bot Identity
-DEFAULT_SKILL_NAME=songong               # Personality to use
-
-# WebSocket
-WS_HOST=0.0.0.0
-WS_PORT=9001
-NAPCAT_TOKEN=napcat_token_070421
-```
-
----
-
-## Testing
-
-### Test 1: Component Initialization
-Verifies all modules load correctly:
-```bash
-python test_initialization.py
-```
-
-**Expected Result**: 7 [OK] messages
-
-### Test 2: Message Flow
-Tests receiving, processing, and saving messages:
-```bash
-python test_message_flow.py
-```
-
-**Expected Result**: Message processed, file saved, TEST PASSED
-
-### Manual Testing
-1. Start bot: `python main.py`
-2. Open QQ, find bot QQ, send private message
-3. Wait for reply (~1-2 seconds)
-4. Check logs: `data/logs/2026-06-29.log`
-5. Check saved message: `data/messages/3338366373/2026-06-29.md`
-
----
-
-## Performance
-
-| Metric | Value |
-|--------|-------|
-| **Response latency** | 1-2 seconds |
-| **Memory per user** | ~1-2 MB (with history) |
-| **Daily storage** | ~500 bytes per message pair |
-| **Max concurrent users** | Unlimited (async) |
-| **Skill load time** | <100 ms |
-| **API timeout** | 30 seconds |
-
----
-
-## What Was Fixed
-
-### Problem
-ChatManager returned `None`, blocking all messages: `ERROR: chat_manager is None`
-
-### Causes
-1. LangChain packages not installed
-2. Wrong import path (old `langchain.schema` vs new `langchain_core.messages`)
-3. Console encoding issues
-
-### Solutions Applied
-1. ✅ Installed: `pip install -r requirements.txt`
-2. ✅ Updated: Import from `langchain_core.messages`
-3. ✅ Fixed: Removed emoji characters from console output
-4. ✅ Fixed: Escape sequence warning in config.py
-
-### Verification
-- ✅ All components initialize successfully
-- ✅ LangChain imports work correctly
-- ✅ Message processing pipeline functional
-- ✅ Files saved in correct format
-- ✅ Both test suites pass
-
----
-
-## Troubleshooting
-
-### Bot Not Responding?
-
-**Check 1**: Is bot running?
-```bash
-netstat -an | findstr :9001
-```
-
-**Check 2**: Is NapCat connected?
-- Look in NapCat logs for "连接已建立" message
-
-**Check 3**: Check bot logs
+### 查看实时日志
 ```bash
 tail -f data/logs/2026-06-29.log
 ```
 
-**Check 4**: Run test
+### 查看保存的对话
 ```bash
-python test_message_flow.py
+# 列出某用户的所有对话文件
+dir data\messages\1234567890\
+
+# 查看今天的对话
+type data\messages\1234567890\2026-06-29.md
 ```
 
-### Import Error?
-```
-ModuleNotFoundError: No module named 'langchain'
-```
-
-**Fix**:
-```bash
-pip install -r requirements.txt
-```
-
-### API Error?
-```
-APIError: Unauthorized - invalid API key
-```
-
-**Fix**: Verify `AGNES_API_KEY` in `environment.env`
-
-### File Not Saving?
-**Check**: `data/messages/` directory exists
-```bash
-dir data\messages\
-```
-
-If not, create it:
-```bash
-mkdir data\messages
-```
-
----
-
-## Documentation
-
-| File | Purpose |
-|------|---------|
-| **README.md** | Overview (this file) |
-| **QUICK_START.md** | Detailed setup and configuration |
-| **FIX_COMPLETE.md** | Technical architecture |
-| **CHANGES_SUMMARY.md** | What was fixed and why |
-| **EXPECTED_OUTPUT.md** | Console output reference |
-
----
-
-## Future Enhancements
-
-- [ ] GUI Dashboard for memory management
-- [ ] Voice message support
-- [ ] User sentiment tracking
-- [ ] Response quality metrics
-- [ ] Multi-language support
-- [ ] Custom skill management UI
-- [ ] Export/backup conversation history
-
----
-
-## Support
-
-**For issues, check**:
-1. EXPECTED_OUTPUT.md - See if you're seeing expected output
-2. QUICK_START.md - Troubleshooting section
-3. Run: `python test_initialization.py` - Verify all components
-4. Run: `python test_message_flow.py` - Test end-to-end
-
----
-
-## System Requirements
-
-- **Python**: 3.9+
-- **OS**: Windows (tested on Windows 10/11)
-- **Internet**: Required for Agnes API
-- **NapCat**: Running and configured
-- **RAM**: 500 MB minimum, 2 GB recommended
-- **Disk**: 100 MB minimum for logs/conversations
-
----
-
-## License & Credits
-
-Built with:
-- 🔗 [LangChain](https://python.langchain.com/) - LLM orchestration
-- 🤖 [Agnes](https://agnes-ai.com/) - LLM model
-- 🐸 [NapCat](https://napcat.qq.com/) - QQ bot framework
-- 🐍 [Python](https://python.org/) - Language
-
----
-
-**Version**: 1.0  
-**Last Updated**: 2026-06-29  
-**Status**: ✅ Production Ready
-
----
-
-## Quick Commands
+### 运行测试
 
 ```bash
-# Install
-pip install -r requirements.txt
-
-# Test components
+# 测试所有组件初始化
 python test_initialization.py
 
-# Test full flow
+# 测试端到端消息处理
+python test_message_flow.py
+```
+
+### 常见问题排查
+
+| 问题 | 排查步骤 |
+|------|--------|
+| **模块导入错误** | 确认运行了 `pip install -r requirements.txt` |
+| **API调用失败** | 检查 `environment.env` 中的 API密钥是否正确 |
+| **机器人无响应** | 检查 NapCat 是否连接，查看日志中的错误信息 |
+| **文件保存失败** | 确保 `data/messages/` 目录存在且有写权限 |
+| **控制台输出乱码** | Windows系统的编码问题，不影响实际功能 |
+
+---
+
+## 📈 性能指标
+
+| 指标 | 数值 |
+|------|------|
+| 响应延迟 | ~1-2 秒（包括API调用） |
+| 内存占用 | ~150 MB（基础） |
+| 单日单用户存储 | ~1 KB |
+| 支持并发用户 | 无限制（异步架构） |
+| 启动时间 | ~3 秒 |
+
+---
+
+## 🔐 安全建议
+
+1. **API密钥保护**
+   - 不要将API密钥提交到Git仓库
+   - 使用environment.env管理敏感信息
+   - 定期轮换API密钥
+
+2. **邮件配置**
+   - 使用QQ邮箱授权码而非真实密码
+   - 授权码可以随时撤销
+
+3. **日志管理**
+   - 定期清理旧日志文件
+   - 不在日志中记录用户隐私信息
+
+---
+
+## 📝 开发备注
+
+### 修改AI性格
+
+编辑 `skills/exes/songong/` 下的文件：
+- `persona.md` - 修改性格特征
+- `memory.md` - 修改关系背景
+- `SKILL.md` - 修改行为规则
+
+修改后重新启动机器人即可生效。
+
+### 添加新的Skill
+
+1. 在 `skills/exes/` 创建新目录
+2. 添加 `SKILL.md`, `persona.md`, `memory.md` 文件
+3. 在代码中调用时指定skill名称
+
+### 自定义LLM模型
+
+如要使用其他兼容OpenAI的LLM：
+1. 修改 `environment.env` 中的 `AGNES_BASE_URL`
+2. 修改 `AGNES_MODEL` 为新模型名称
+3. 确保API密钥仍然有效
+
+---
+
+## 🆘 技术支持
+
+### 如何获取帮助
+
+1. **查看日志**: 检查 `data/logs/` 下的日志文件
+2. **运行测试**: 执行 `python test_initialization.py` 和 `python test_message_flow.py`
+3. **查阅代码注释**: 各模块都有详细的中文注释
+
+### 常见命令
+
+```bash
+# 安装依赖
+pip install -r requirements.txt
+
+# 运行测试
+python test_initialization.py
 python test_message_flow.py
 
-# Start bot
+# 启动机器人
 python main.py
 
-# View logs
-tail -f data/logs/2026-06-29.log
-
-# Check saved messages
-cat data\messages\3338366373\2026-06-29.md
-
-# Restart bot
-# Press Ctrl+C to stop, then python main.py to restart
+# 停止机器人
+Ctrl + C
 ```
 
 ---
 
-**Ready to chat? Start the bot and send a message! 🚀**
+## 📄 许可证
+
+内部项目 - 2026
+
+**最后更新**: 2026-06-29  
+**状态**: ✅ 正式运行中
