@@ -1,0 +1,275 @@
+"""
+Agent对象池管理模块
+使用LangChain创建和管理Agent对象
+"""
+
+from typing import Dict, Optional
+from pathlib import Path
+import asyncio
+from .logger import get_logger
+from .skill_loader import SkillLoader
+from .memory_manager import MemoryManager
+from .env_config import EnvConfig
+
+
+class AgentPool:
+    """Agent对象池类"""
+    
+    def __init__(self, skill_loader: SkillLoader,
+                 memory_manager: MemoryManager,
+                 env_config: EnvConfig):
+        """
+        初始化Agent对象池
+        
+        Args:
+            skill_loader: Skill加载器实例
+            memory_manager: 记忆管理器实例
+            env_config: 环境配置实例
+        """
+        self.agents = {}  # {user_qq: agent_instance}
+        self.skill_loader = skill_loader
+        self.memory_manager = memory_manager
+        self.env_config = env_config
+        self.logger = get_logger()
+        
+        # 初始化LLM客户端
+        self._init_llm_client()
+    
+    def _init_llm_client(self) -> None:
+        """初始化LLM客户端"""
+        try:
+            print("[AgentPool] 开始导入LangChain...")
+            
+            try:
+                from langchain_openai import ChatOpenAI
+                print("[AgentPool] [OK] 成功导入 langchain_openai.ChatOpenAI")
+            except ImportError as e:
+                print(f"[AgentPool] [ERROR] 无法导入 langchain_openai: {e}")
+                print("[AgentPool] 尝试使用备用导入...")
+                from langchain.chat_models import ChatOpenAI
+                print("[AgentPool] [OK] 成功导入 langchain.chat_models.ChatOpenAI")
+            
+            # 简化导入，不需要所有这些复杂的东西
+            self.ChatOpenAI = ChatOpenAI
+            
+            print("[AgentPool] LangChain组件初始化成功 [OK]")
+            self.logger.info("LangChain组件初始化成功")
+        
+        except ImportError as e:
+            print(f"[AgentPool] [ERROR] LangChain导入失败: {type(e).__name__}: {e}")
+            print("[AgentPool] 请检查是否安装了LangChain: pip install langchain langchain-openai")
+            self.logger.error(f"LangChain导入失败: {e}")
+            raise
+    
+    def get_or_create_agent(self, user_qq: int,
+                            skill_name: str = "songong") -> "LLMChain":
+        """
+        获取或创建Agent
+        
+        流程:
+        1. 检查 self.agents[user_qq] 是否存在
+        2. 如不存在，创建新Agent:
+           - 加载skill
+           - 构建system_prompt (skill + 用户记忆)
+           - 初始化LangChain Agent
+        3. 返回Agent
+        
+        Args:
+            user_qq: 用户QQ号
+            skill_name: skill名称，默认为"songong"
+        
+        Returns:
+            agent: LangChain Agent实例
+        """
+        # 检查缓存
+        if user_qq in self.agents:
+            return self.agents[user_qq]
+        
+        try:
+            self.logger.info(f"创建新Agent [用户: {user_qq}, Skill: {skill_name}]")
+            
+            # 加载skill
+            self.skill_loader.load_skill(skill_name)
+            
+            # 构建system_prompt
+            user_memory_context = self.memory_manager.get_user_memory_context(user_qq)
+            system_prompt = self.skill_loader.get_langchain_system_message(
+                skill_name,
+                user_memory_context
+            )
+            
+            # 创建Agent
+            agent = self.create_langchain_agent(user_qq, system_prompt)
+            
+            # 缓存
+            self.agents[user_qq] = agent
+            
+            self.logger.info(f"Agent创建成功 [{user_qq}]")
+            return agent
+        
+        except Exception as e:
+            self.logger.error(f"创建Agent失败 [{user_qq}]: {e}")
+            raise
+    
+    def create_langchain_agent(self, user_qq: int,
+                               system_prompt: str) -> "ChatOpenAI":
+        """
+        使用LangChain创建Agent
+        
+        配置:
+        - Model: agnes-2.0-flash
+        - API Key & Base URL: 从env_config获取
+        - System Message: system_prompt
+        - Temperature: 0.7 (个性化但相对稳定)
+        - Max Tokens: 500
+        
+        Args:
+            user_qq: 用户QQ号
+            system_prompt: 系统提示词
+        
+        Returns:
+            ChatOpenAI: LangChain ChatOpenAI实例
+        """
+        try:
+            # 创建ChatOpenAI模型实例
+            model = self.ChatOpenAI(
+                model_name=self.env_config.AGNES_MODEL,
+                openai_api_key=self.env_config.AGNES_API_KEY,
+                openai_api_base=self.env_config.AGNES_BASE_URL,
+                temperature=self.env_config.AGENT_TEMPERATURE,
+                max_tokens=self.env_config.AGENT_MAX_TOKENS,
+                timeout=30,  # 超时时间30秒
+            )
+            
+            # 简单的包装器，存储system_prompt
+            class Agent:
+                def __init__(self, model, system_prompt):
+                    self.model = model
+                    self.system_prompt = system_prompt
+                    self.user_qq = user_qq
+                
+                async def generate_response(self, user_message: str) -> str:
+                    """生成回复"""
+                    try:
+                        from langchain_core.messages import SystemMessage, HumanMessage
+                        
+                        messages = [
+                            SystemMessage(content=self.system_prompt),
+                            HumanMessage(content=user_message),
+                        ]
+                        
+                        response = await asyncio.to_thread(
+                            self.model.invoke,
+                            messages
+                        )
+                        
+                        return response.content.strip()
+                    
+                    except Exception as e:
+                        raise Exception(f"生成回复失败: {e}")
+            
+            agent = Agent(model, system_prompt)
+            return agent
+        
+        except Exception as e:
+            self.logger.error(f"创建LangChain Agent失败 [{user_qq}]: {e}")
+            raise
+    
+    async def get_agent_response(self, user_qq: int,
+                                 user_message: str,
+                                 skill_name: str = "songong") -> str:
+        """
+        获取Agent回复（异步）
+        
+        流程:
+        1. 获取或创建Agent
+        2. 使用Agent生成回复
+        3. 如果生成失败，返回通用回复
+        
+        Args:
+            user_qq: 用户QQ号
+            user_message: 用户消息
+            skill_name: skill名称
+        
+        Returns:
+            str: Agent生成的回复
+        """
+        try:
+            # 获取或创建Agent
+            agent = self.get_or_create_agent(user_qq, skill_name)
+            
+            # 生成回复
+            response = await agent.generate_response(user_message)
+            
+            return response
+        
+        except Exception as e:
+            self.logger.error(f"生成回复失败 [{user_qq}]: {e}")
+            # 返回通用回复
+            return "嗯嗯"
+    
+    def update_agent_memory(self, user_qq: int, skill_name: str = "songong") -> None:
+        """
+        更新Agent的记忆上下文
+        
+        当新的对话被保存后，需要更新Agent的system_prompt
+        以包含最新的对话上下文
+        
+        Args:
+            user_qq: 用户QQ号
+            skill_name: skill名称
+        """
+        try:
+            if user_qq not in self.agents:
+                # Agent不在缓存中，无需更新
+                return
+            
+            # 重新构建system_prompt
+            user_memory_context = self.memory_manager.get_user_memory_context(user_qq)
+            system_prompt = self.skill_loader.get_langchain_system_message(
+                skill_name,
+                user_memory_context
+            )
+            
+            # 更新Agent的system_prompt
+            agent = self.agents[user_qq]
+            agent.system_prompt = system_prompt
+            
+            self.logger.debug(f"已更新Agent记忆 [{user_qq}]")
+        
+        except Exception as e:
+            self.logger.error(f"更新Agent记忆失败 [{user_qq}]: {e}")
+    
+    def clear_agent(self, user_qq: int) -> None:
+        """
+        清除特定用户的Agent（用于内存管理）
+        
+        Args:
+            user_qq: 用户QQ号
+        """
+        if user_qq in self.agents:
+            del self.agents[user_qq]
+            self.logger.info(f"已清除Agent [{user_qq}]")
+    
+    def get_active_agents_count(self) -> int:
+        """
+        获取当前活跃的Agent数量
+        
+        Returns:
+            int: 活跃Agent数量
+        """
+        return len(self.agents)
+    
+    def get_active_agents_info(self) -> Dict:
+        """
+        获取所有活跃Agent的信息
+        
+        Returns:
+            Dict: {user_qq: {...}}
+        """
+        return {
+            user_qq: {
+                "user_qq": user_qq,
+            }
+            for user_qq in self.agents.keys()
+        }

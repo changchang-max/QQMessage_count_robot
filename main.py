@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-QQ机器人主程序
+QQ机器人 - 心跳监控模块
 功能：
-1. 接收NapCat WebSocket消息
-2. 处理群聊消息统计（仅统计关注用户）
-3. 处理私聊指令（/register, /select, /help）
-4. 每分钟自动保存数据到磁盘
-5. 异步日志记录，每天一个日志文件
+1. 接收NapCat WebSocket连接
+2. 监控心跳，检测机器人是否正常运行
+3. 当超过指定时间未收到消息时发送告警
+4. 支持邮件通知
 """
 
 import sys
@@ -24,7 +23,7 @@ def main():
     # 初始化日志
     logger = get_logger()
     logger.info("=" * 50)
-    logger.info("QQ机器人启动中...")
+    logger.info("QQ机器人（心跳监控）启动中...")
     logger.info("=" * 50)
     
     # 注册退出时的清理函数
