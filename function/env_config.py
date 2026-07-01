@@ -40,6 +40,13 @@ class EnvConfig:
     REFINE_MINUTE: int
     DEFAULT_SKILL_NAME: str
     
+    # 大模型回复限制配置（提示词层面）
+    RESPONSE_MODE: str
+    ENABLE_DYNAMIC_MODE: bool
+    WORK_HOURS_MODE: str
+    CASUAL_HOURS_MODE: str
+    NIGHT_HOURS_MODE: str
+    
     def __init__(self):
         """初始化配置"""
         # 加载 environment.env
@@ -78,6 +85,13 @@ class EnvConfig:
         self.REFINE_HOUR = int(os.environ.get("REFINE_HOUR", "4"))
         self.REFINE_MINUTE = int(os.environ.get("REFINE_MINUTE", "0"))
         self.DEFAULT_SKILL_NAME = os.environ.get("DEFAULT_SKILL_NAME", "songong")
+        
+        # 大模型回复限制配置（提示词层面）
+        self.RESPONSE_MODE = os.environ.get("RESPONSE_MODE", "normal").lower()
+        self.ENABLE_DYNAMIC_MODE = os.environ.get("ENABLE_DYNAMIC_MODE", "false").lower() == "true"
+        self.WORK_HOURS_MODE = os.environ.get("WORK_HOURS_MODE", "strict").lower()
+        self.CASUAL_HOURS_MODE = os.environ.get("CASUAL_HOURS_MODE", "normal").lower()
+        self.NIGHT_HOURS_MODE = os.environ.get("NIGHT_HOURS_MODE", "relaxed").lower()
     
     def validate(self) -> bool:
         """

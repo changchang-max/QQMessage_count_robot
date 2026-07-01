@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, Optional
 import re
 from .logger import get_logger
+from .prompt_limiter import PromptLimiter, PromptResponseMode, SystemPromptBuilder
 
 
 class SkillLoader:
@@ -22,6 +23,10 @@ class SkillLoader:
         self.skill_dir = Path(skill_dir)
         self.logger = get_logger()
         self._skill_cache: Dict[str, dict] = {}
+        
+        # 初始化提示词限制器（默认NORMAL模式）
+        self.prompt_limiter = PromptLimiter(mode=PromptResponseMode.NORMAL)
+        self.system_prompt_builder = SystemPromptBuilder(self.prompt_limiter)
     
     def load_skill(self, skill_name: str) -> Dict:
         """
@@ -129,6 +134,7 @@ class SkillLoader:
         1. Skill基础Persona
         2. 与该用户的历史记忆 (提纯记忆)
         3. 当天已有的对话上下文
+        4. 添加回复长度约束（在提示词层面限制）
         
         Args:
             persona: persona.md内容
@@ -136,7 +142,7 @@ class SkillLoader:
             user_memory_context: 用户相关的记忆上下文 (提纯记忆 + 当天对话)
         
         Returns:
-            str: 完整的System Prompt
+            str: 完整的System Prompt（已包含回复限制约束）
         """
         prompt_parts = []
         
@@ -158,7 +164,11 @@ class SkillLoader:
         # 添加行为指导
         prompt_parts.append(self._get_behavior_guide())
         
-        return "".join(prompt_parts)
+        # Part 4: 添加回复长度约束（在提示词层面限制）
+        base_prompt = "".join(prompt_parts)
+        final_prompt = self.system_prompt_builder.build_system_prompt(base_prompt)
+        
+        return final_prompt
     
     def _get_behavior_guide(self) -> str:
         """获取行为指导内容"""
@@ -184,7 +194,7 @@ class SkillLoader:
             user_memory_context: 用户记忆上下文
         
         Returns:
-            str: 用于LangChain Agent的System Message
+            str: 用于LangChain Agent的System Message（已包含回复长度约束）
         """
         skill_info = self.load_skill(skill_name)
         
@@ -193,3 +203,45 @@ class SkillLoader:
             skill_info["memory"],
             user_memory_context
         )
+    
+    def set_response_mode(self, mode: PromptResponseMode) -> None:
+        """
+        设置回复模式（从提示词层面限制）
+        
+        Args:
+            mode: PromptResponseMode枚举值或模式名称字符串
+        
+        示例:
+            skill_loader.set_response_mode(PromptResponseMode.NORMAL)
+            skill_loader.set_response_mode("strict")
+        """
+        if isinstance(mode, str):
+            try:
+                mode = PromptResponseMode(mode.lower())
+            except ValueError:
+                self.logger.error(
+                    f"无效的回复模式: {mode}. "
+                    f"有效的模式: {', '.join([m.value for m in PromptResponseMode])}"
+                )
+                return
+        
+        self.prompt_limiter.set_mode(mode)
+        self.system_prompt_builder.set_mode(mode)
+        self.logger.info(f"回复模式已设置为: {mode.value}")
+    
+    def get_response_mode_info(self) -> Dict:
+        """
+        获取当前回复模式的详细信息
+        
+        Returns:
+            Dict: 包含当前模式、句数范围、字数限制等信息
+        
+        示例输出:
+            {
+                "mode": "normal",
+                "sentence_range": "1-3 句",
+                "char_limit": "150 字",
+                "description": "正常模式，推荐大多数时候回复 1 句"
+            }
+        """
+        return self.system_prompt_builder.get_config_info()

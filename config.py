@@ -83,3 +83,19 @@ MESSAGE_MAX_DELAY = float(os.environ.get("MESSAGE_MAX_DELAY", "5.0"))
 
 # 随机波动范围（秒）
 MESSAGE_RANDOM_RANGE = float(os.environ.get("MESSAGE_RANDOM_RANGE", "0.3"))
+
+# ===== 大模型回复限制配置（提示词层面）=====
+# 回复模式: normal（1-3句）/ relaxed（1-5句）/ strict（1句）
+RESPONSE_MODE = os.environ.get("RESPONSE_MODE", "normal").lower()
+
+# 是否启用动态模式调整（根据时间自动切换）
+ENABLE_DYNAMIC_MODE = os.environ.get("ENABLE_DYNAMIC_MODE", "false").lower() == "true"
+
+# 动态模式配置 - 工作时间模式（9-17点）
+WORK_HOURS_MODE = os.environ.get("WORK_HOURS_MODE", "strict").lower()
+
+# 动态模式配置 - 休闲时间模式（18-23点）
+CASUAL_HOURS_MODE = os.environ.get("CASUAL_HOURS_MODE", "normal").lower()
+
+# 动态模式配置 - 晚夜时间模式（0-8点）
+NIGHT_HOURS_MODE = os.environ.get("NIGHT_HOURS_MODE", "relaxed").lower()

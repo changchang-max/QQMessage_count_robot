@@ -1,6 +1,7 @@
 """
 Agent对象池管理模块
 使用LangChain创建和管理Agent对象
+支持通过 Prompt 层面的提示词限制回复长度
 """
 
 from typing import Dict, Optional
@@ -10,6 +11,7 @@ from .logger import get_logger
 from .skill_loader import SkillLoader
 from .memory_manager import MemoryManager
 from .env_config import EnvConfig
+from .prompt_limiter import PromptResponseMode
 
 
 class AgentPool:
@@ -31,6 +33,25 @@ class AgentPool:
         self.memory_manager = memory_manager
         self.env_config = env_config
         self.logger = get_logger()
+        
+        # 从配置文件初始化回复模式
+        try:
+            from .prompt_limiter import PromptResponseMode
+            initial_mode = PromptResponseMode(self.env_config.RESPONSE_MODE)
+        except (ValueError, AttributeError):
+            from .prompt_limiter import PromptResponseMode
+            initial_mode = PromptResponseMode.NORMAL
+            self.logger.warning(f"无效的回复模式配置: {self.env_config.RESPONSE_MODE}, 使用默认 NORMAL 模式")
+        
+        # 设置初始回复模式
+        self.skill_loader.set_response_mode(initial_mode)
+        
+        # 记录初始配置
+        self.logger.info(f"回复模式已从配置文件读取: {initial_mode.value}")
+        if self.env_config.ENABLE_DYNAMIC_MODE:
+            self.logger.info(f"动态模式已启用 - 工作时间: {self.env_config.WORK_HOURS_MODE}, "
+                           f"休闲时间: {self.env_config.CASUAL_HOURS_MODE}, "
+                           f"晚夜时间: {self.env_config.NIGHT_HOURS_MODE}")
         
         # 初始化LLM客户端
         self._init_llm_client()
@@ -273,3 +294,99 @@ class AgentPool:
             }
             for user_qq in self.agents.keys()
         }
+    
+    def set_response_mode(self, mode: PromptResponseMode) -> None:
+        """
+        设置回复模式（通过修改 System Prompt 来限制）
+        
+        支持的模式：
+        - NORMAL (正常模式)：1-3句，推荐大多数时候回复1句
+        - RELAXED (宽松模式)：1-5句，允许更详细的回复
+        - STRICT (严格模式)：1句，极简快速回复
+        
+        Args:
+            mode: PromptResponseMode枚举值或模式名称字符串
+        
+        示例:
+            pool.set_response_mode(PromptResponseMode.NORMAL)
+            pool.set_response_mode("normal")
+        """
+        if isinstance(mode, str):
+            try:
+                mode = PromptResponseMode(mode.lower())
+            except ValueError:
+                self.logger.error(
+                    f"无效的回复模式: {mode}. "
+                    f"有效的模式: {', '.join([m.value for m in PromptResponseMode])}"
+                )
+                return
+        
+        # 设置 Skill Loader 的回复模式
+        self.skill_loader.set_response_mode(mode)
+        
+        # 清空 Agent 缓存，使用新的 Prompt 重新创建
+        self.agents.clear()
+        
+        self.logger.info(f"回复模式已设置为: {mode.value}（所有Agent缓存已清空，将使用新Prompt重建）")
+    
+    def get_response_mode_info(self) -> Dict:
+        """
+        获取当前回复模式的详细信息
+        
+        返回当前模式的句数范围、字数限制等信息
+        
+        Returns:
+            Dict: 包含模式信息
+        
+        示例输出:
+            {
+                "mode": "normal",
+                "sentence_range": "1-3 句",
+                "char_limit": "150 字",
+                "description": "正常模式，推荐大多数时候回复 1 句"
+            }
+        """
+        return self.skill_loader.get_response_mode_info()
+    
+    def get_dynamic_mode_by_time(self) -> Optional[str]:
+        """
+        根据当前时间获取动态模式
+        
+        Returns:
+            Optional[str]: 如果启用动态模式则返回对应的模式，否则返回 None
+        """
+        if not self.env_config.ENABLE_DYNAMIC_MODE:
+            return None
+        
+        from datetime import datetime
+        hour = datetime.now().hour
+        
+        if 9 <= hour <= 17:
+            return self.env_config.WORK_HOURS_MODE
+        elif 18 <= hour <= 23:
+            return self.env_config.CASUAL_HOURS_MODE
+        else:
+            return self.env_config.NIGHT_HOURS_MODE
+    
+    def adjust_mode_by_time(self) -> Optional[str]:
+        """
+        根据当前时间自动调整回复模式
+        
+        如果启用了动态模式，则根据时间段切换相应模式
+        
+        Returns:
+            Optional[str]: 如果进行了切换返回新模式，否则返回 None
+        
+        日志会记录切换情况
+        """
+        new_mode = self.get_dynamic_mode_by_time()
+        if new_mode is None:
+            return None
+        
+        current_info = self.skill_loader.get_response_mode_info()
+        if current_info.get("mode") != new_mode:
+            self.set_response_mode(new_mode)
+            self.logger.info(f"根据时间自动切换回复模式: {new_mode}")
+            return new_mode
+        
+        return None
