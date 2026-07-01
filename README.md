@@ -507,7 +507,30 @@ python test_message_flow.py
 - `memory.md` - 修改关系背景
 - `SKILL.md` - 修改行为规则
 
-修改后重新启动机器人即可生效。
+**修改后需要清除缓存**，然后重新启动机器人才能生效：
+
+```bash
+# 清除所有缓存（推荐）
+python clear_cache.py all
+
+# 或只清除特定skill的缓存
+python clear_cache.py skill songong
+
+# 然后重启机器人
+python main.py
+```
+
+#### 缓存清除说明
+
+修改skill文件后必须清除缓存的原因：
+- SkillLoader会缓存已加载的skill，避免重复读取文件
+- AgentPool会缓存每个用户的Agent实例，包含旧的system_prompt
+- 不清除缓存的话，修改的skill规则不会生效
+
+**缓存清除工具** (`clear_cache.py`)
+- `python clear_cache.py all` - 清除所有缓存
+- `python clear_cache.py skill <name>` - 清除特定skill缓存
+- `python clear_cache.py user <qq>` - 清除特定用户的Agent缓存
 
 ### 添加新的Skill
 

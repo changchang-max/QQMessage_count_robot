@@ -390,3 +390,26 @@ class AgentPool:
             return new_mode
         
         return None
+
+    def clear_agent_cache(self, user_qq: Optional[int] = None) -> None:
+        """
+        清除Agent缓存（用于开发调试或修改skill文件后重新加载）
+        
+        当修改skill文件（如persona.md、memory.md）后，需要清除缓存以使用最新的配置
+        
+        Args:
+            user_qq: 要清除的用户QQ号。如果为None，则清除所有用户的Agent缓存
+        
+        示例:
+            agent_pool.clear_agent_cache(2774118934)  # 清除特定用户的Agent缓存
+            agent_pool.clear_agent_cache()  # 清除所有Agent缓存
+        """
+        if user_qq is None:
+            self.agents.clear()
+            self.logger.info("已清除所有Agent缓存")
+        else:
+            if user_qq in self.agents:
+                del self.agents[user_qq]
+                self.logger.info(f"已清除Agent缓存: {user_qq}")
+            else:
+                self.logger.warning(f"缓存中不存在用户: {user_qq}")

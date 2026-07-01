@@ -245,3 +245,24 @@ class SkillLoader:
             }
         """
         return self.system_prompt_builder.get_config_info()
+    
+    def clear_skill_cache(self, skill_name: Optional[str] = None) -> None:
+        """
+        清除skill缓存（用于开发调试或更新skill文件后重新加载）
+        
+        Args:
+            skill_name: 要清除的skill名称。如果为None，则清除所有缓存
+        
+        示例:
+            skill_loader.clear_skill_cache("songong")  # 清除特定skill缓存
+            skill_loader.clear_skill_cache()  # 清除所有缓存
+        """
+        if skill_name is None:
+            self._skill_cache.clear()
+            self.logger.info("已清除所有skill缓存")
+        else:
+            if skill_name in self._skill_cache:
+                del self._skill_cache[skill_name]
+                self.logger.info(f"已清除skill缓存: {skill_name}")
+            else:
+                self.logger.warning(f"缓存中不存在: {skill_name}")
