@@ -8,6 +8,7 @@ from .email_sender import send_email
 from .logger import get_logger
 from .chat_manager import ChatManager
 from .message_streamer import MessageStreamer
+from .friend_request_handler import FriendRequestHandler
 
 # 添加项目根目录到Python路径
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -38,6 +39,26 @@ class WebSocketServer:
         
         # 初始化消息流式输出器
         self.message_streamer = MessageStreamer(self.logger)
+        
+        # 初始化好友请求处理器
+        try:
+            auto_accept = config.AUTO_ACCEPT_FRIEND if HAS_CONFIG else True
+            blacklist = config.FRIEND_BLACKLIST if HAS_CONFIG else []
+            whitelist = config.FRIEND_WHITELIST if HAS_CONFIG else []
+            reject_message = config.FRIEND_REJECT_MESSAGE if HAS_CONFIG else ""
+            
+            self.friend_request_handler = FriendRequestHandler(
+                auto_accept=auto_accept,
+                blacklist=blacklist,
+                whitelist=whitelist,
+                reject_message=reject_message
+            )
+            print("[WebSocketServer] 好友请求处理器初始化成功 [OK]")
+            self.logger.info(f"好友请求处理器初始化成功 (自动通过: {auto_accept})")
+        except Exception as e:
+            print(f"[WebSocketServer] 好友请求处理器初始化失败 [ERROR]: {type(e).__name__}: {e}")
+            self.logger.error(f"好友请求处理器初始化失败: {e}")
+            self.friend_request_handler = None
         
         # 初始化聊天管理器
         try:
@@ -86,15 +107,24 @@ class WebSocketServer:
             # 调试打印：收到原始消息
             print(f"[_process_message] 收到消息: {message_data}")
             
+            # 获取post_type判断消息类型
+            post_type = message_data.get("post_type")
             msg_type = message_data.get("message_type")
-            print(f"[_process_message] 消息类型: {msg_type}")
             
-            self.logger.debug("收到消息", {"msg_type": msg_type})
+            print(f"[_process_message] post_type: {post_type}, message_type: {msg_type}")
+            
+            self.logger.debug("收到消息", {"post_type": post_type, "msg_type": msg_type})
 
             # 通知心跳 - 收到任何消息都重置计时器
             if "user_id" in message_data or "group_id" in message_data:
                 self.heartbeat.notify()
 
+            # 处理好友申请事件
+            if post_type == "request" and message_data.get("request_type") == "friend":
+                print(f"[_process_message] 识别为好友申请")
+                await self._handle_friend_request(websocket, message_data)
+                return
+            
             # 处理私聊文本消息 - 新增聊天功能
             if msg_type == "private":
                 print(f"[_process_message] 识别为私聊消息")
@@ -143,6 +173,34 @@ class WebSocketServer:
         
         except Exception as e:
             self.logger.error(f"处理私聊出错: {e}")
+    
+    async def _handle_friend_request(self, websocket, message_data):
+        """处理好友申请事件"""
+        try:
+            if self.friend_request_handler is None:
+                self.logger.warning("好友请求处理器未初始化，跳过处理")
+                return
+            
+            user_id = message_data.get("user_id")
+            flag = message_data.get("flag")
+            comment = message_data.get("comment", "")
+            
+            print(f"[WebSocket] 收到好友申请: QQ={user_id}, 留言={comment[:30]}")
+            self.logger.info(f"收到好友申请 [QQ: {user_id}] 留言: {comment[:50]}")
+            
+            # 调用好友请求处理器
+            result = await self.friend_request_handler.handle_friend_request(
+                message_data,
+                websocket
+            )
+            
+            if result:
+                action_str = "通过" if result["accept"] else "拒绝"
+                print(f"[WebSocket] 好友申请已自动{action_str}: QQ={user_id}")
+        
+        except Exception as e:
+            self.logger.error(f"处理好友申请出错: {e}")
+            print(f"[WebSocket] 处理好友申请出错: {e}")
     
     async def _stream_send_reply(self, websocket, user_qq: int, bot_reply: str) -> None:
         """

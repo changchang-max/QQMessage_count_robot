@@ -99,3 +99,16 @@ CASUAL_HOURS_MODE = os.environ.get("CASUAL_HOURS_MODE", "normal").lower()
 
 # 动态模式配置 - 晚夜时间模式（0-8点）
 NIGHT_HOURS_MODE = os.environ.get("NIGHT_HOURS_MODE", "relaxed").lower()
+
+# ===== 好友申请自动处理配置 =====
+# 是否自动通过好友申请
+AUTO_ACCEPT_FRIEND = os.environ.get("AUTO_ACCEPT_FRIEND", "true").lower() == "true"
+
+# 好友申请黑名单（QQ号，逗号分隔）
+FRIEND_BLACKLIST = [int(qq.strip()) for qq in os.environ.get("FRIEND_BLACKLIST", "").split(",") if qq.strip()]
+
+# 好友申请白名单（QQ号，逗号分隔，为空表示不限制）
+FRIEND_WHITELIST = [int(qq.strip()) for qq in os.environ.get("FRIEND_WHITELIST", "").split(",") if qq.strip()]
+
+# 拒绝好友申请时的回复消息（为空则不回复）
+FRIEND_REJECT_MESSAGE = os.environ.get("FRIEND_REJECT_MESSAGE", "")
