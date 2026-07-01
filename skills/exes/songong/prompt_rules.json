@@ -159,7 +159,7 @@
     "review_frequency": "每月一次或当松松的行为模式显著变化时",
     "potential_adjustments": [
       "根据实际对话数据持续微调词频参数",
-      "监测新的特殊时期触发条件（如分手后的情绪变化）",
+      "监测新的特殊时期触发条件",
       "定期检查alternative_expressions是否贴切自然"
     ]
   }

@@ -71,6 +71,10 @@ REFINE_MINUTE = int(os.environ.get("REFINE_MINUTE", "0"))
 # 默认Skill名称
 DEFAULT_SKILL_NAME = os.environ.get("DEFAULT_SKILL_NAME", "songong")
 
+# ===== 消息批处理配置 =====
+# 消息批处理等待时间（秒）- 用户停止发送消息后等待多久才调用大模型
+MESSAGE_BATCH_WAIT_TIME = float(os.environ.get("MESSAGE_BATCH_WAIT_TIME", "3.0"))
+
 # ===== 消息流式输出配置 =====
 # 每个字符的平均打字时间（秒）
 MESSAGE_TIME_PER_CHAR = float(os.environ.get("MESSAGE_TIME_PER_CHAR", "0.1"))

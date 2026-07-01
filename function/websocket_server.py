@@ -3,12 +3,14 @@ import websockets
 import json
 import os
 import sys
+from datetime import datetime
 from .heartbeat import HeartbeatMonitor
 from .email_sender import send_email
 from .logger import get_logger
 from .chat_manager import ChatManager
 from .message_streamer import MessageStreamer
 from .friend_request_handler import FriendRequestHandler
+from .message_batcher import MessageBatcher
 
 # 添加项目根目录到Python路径
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -36,6 +38,12 @@ class WebSocketServer:
         self.heartbeat.on_send_email = self._heartbeat_send_email
         self._current_websocket = None
         self.logger = get_logger()
+        
+        # 初始化消息批处理器
+        batch_wait_time = config.MESSAGE_BATCH_WAIT_TIME if HAS_CONFIG else 3.0
+        self.message_batcher = MessageBatcher(batch_wait_time)
+        self.message_batcher.on_batch_ready = self._handle_message_batch
+        self.logger.info(f"消息批处理器初始化完成 (等待时间: {batch_wait_time}秒)")
         
         # 初始化消息流式输出器
         self.message_streamer = MessageStreamer(self.logger)
@@ -146,7 +154,7 @@ class WebSocketServer:
             self.logger.error(f"处理消息时出错: {e}")
     
     async def _handle_private_chat(self, websocket, message_data):
-        """处理私聊消息"""
+        """处理私聊消息 - 添加到批处理器"""
         try:
             user_qq = message_data.get("user_id")
             if not user_qq:
@@ -158,21 +166,60 @@ class WebSocketServer:
                 # 非文本消息，跳过
                 return
             
+            # 获取时间戳
+            timestamp = datetime.now().strftime("%H:%M:%S")
+            
             print(f"[WebSocket] 接收到私聊消息: [{user_qq}] {text_content}")
-            self.logger.info(f"处理私聊消息 [{user_qq}]: {text_content[:50]}")
+            self.logger.info(f"接收到私聊消息 [{user_qq}]: {text_content[:50]}")
+            
+            # 添加消息到批处理器（不立即处理）
+            await self.message_batcher.add_message(user_qq, text_content, timestamp)
+            
+            print(f"[WebSocket] 消息已加入批处理队列 [{user_qq}]")
+        
+        except Exception as e:
+            self.logger.error(f"处理私聊出错: {e}")
+    
+    async def _handle_message_batch(self, user_qq: int, combined_message: str, 
+                                     first_timestamp: str, message_count: int) -> None:
+        """
+        处理消息批次 - 当用户停止发送消息后调用
+        
+        Args:
+            user_qq: 用户QQ号
+            combined_message: 合并后的消息内容
+            first_timestamp: 第一条消息的时间戳
+            message_count: 消息数量
+        """
+        try:
+            print(f"[WebSocket] 开始处理消息批次: [{user_qq}] 共{message_count}条消息")
+            self.logger.info(
+                f"处理消息批次 [{user_qq}]: {message_count}条消息, "
+                f"内容: {combined_message[:50]}"
+            )
             
             # 调用ChatManager处理消息
             bot_reply = await self.chat_manager.handle_private_message(
                 user_qq,
-                text_content
+                combined_message
             )
             
             if bot_reply:
                 # 使用流式输出发送回复
-                await self._stream_send_reply(websocket, user_qq, bot_reply)
+                await self._stream_send_reply(
+                    self._current_websocket, 
+                    user_qq, 
+                    bot_reply
+                )
+                
+                print(f"[WebSocket] 批次处理完成 [{user_qq}]")
+            else:
+                self.logger.warning(f"批次处理未生成回复 [{user_qq}]")
         
         except Exception as e:
-            self.logger.error(f"处理私聊出错: {e}")
+            self.logger.error(f"处理消息批次出错 [{user_qq}]: {e}")
+            import traceback
+            traceback.print_exc()
     
     async def _handle_friend_request(self, websocket, message_data):
         """处理好友申请事件"""

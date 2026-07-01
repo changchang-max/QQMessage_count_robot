@@ -7,6 +7,7 @@
 - 💾 **智能记忆管理** - 每日对话存储和自动提纯
 - 💓 **心跳监控** - 监测机器人在线状态，超时告警
 - 🔌 **NapCat集成** - 通过WebSocket连接QQ
+- 📦 **消息批处理** - 智能合并连续消息，减少API调用，提升对话质量（[详细说明](MESSAGE_BATCHER_GUIDE.md)）
 
 ## 📚 文档导航
 
@@ -46,6 +47,8 @@ QQMessage_count_robot/
 │   ├── agent_pool.py               # Agent对象池（管理LangChain agents）
 │   ├── skill_loader.py             # Skill加载器（加载机器人性格）
 │   ├── memory_manager.py           # 记忆管理（保存/加载对话记录）
+│   ├── message_batcher.py          # 消息批处理器（合并连续消息）
+│   ├── message_streamer.py         # 消息流式输出（模拟打字延迟）
 │   ├── env_config.py               # 环境配置管理
 │   ├── heartbeat.py                # 心跳监控模块
 │   ├── logger.py                   # 日志系统
