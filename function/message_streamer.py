@@ -31,7 +31,7 @@ class MessageStreamer:
     # 句子分割规则
     SENTENCE_PATTERN = re.compile(r'[。！？\n]+')
     
-    # 参数配置
+    # 参数配置（默认值，会被实例初始化时的参数覆盖）
     # 每个字符平均打字时间（秒）
     TIME_PER_CHAR = 0.1
     # 最小延迟（秒）
@@ -41,14 +41,25 @@ class MessageStreamer:
     # 随机波动范围（秒）
     RANDOM_RANGE = 0.3
     
-    def __init__(self, logger=None):
+    def __init__(self, logger=None, time_per_char=None, min_delay=None, 
+                 max_delay=None, random_range=None):
         """
         初始化消息流式输出器
         
         Args:
             logger: 日志记录器
+            time_per_char: 每个字符的平均打字时间（秒），如果为None则使用类默认值
+            min_delay: 最小延迟（秒），如果为None则使用类默认值
+            max_delay: 最大延迟（秒），如果为None则使用类默认值
+            random_range: 随机波动范围（秒），如果为None则使用类默认值
         """
         self.logger = logger or get_logger()
+        
+        # 使用提供的参数或类默认值
+        self.time_per_char = time_per_char if time_per_char is not None else self.TIME_PER_CHAR
+        self.min_delay = min_delay if min_delay is not None else self.MIN_DELAY
+        self.max_delay = max_delay if max_delay is not None else self.MAX_DELAY
+        self.random_range = random_range if random_range is not None else self.RANDOM_RANGE
     
     @staticmethod
     def split_sentences(text: str) -> List[str]:
@@ -103,14 +114,13 @@ class MessageStreamer:
         
         return sentences
     
-    @staticmethod
-    def calculate_delay(sentence: str) -> float:
+    def calculate_delay(self, sentence: str) -> float:
         """
         计算句子的输出延迟
         
         逻辑：
-        - 基础延迟 = 句子长度 * TIME_PER_CHAR
-        - 限制在 [MIN_DELAY, MAX_DELAY] 之间
+        - 基础延迟 = 句子长度 * time_per_char
+        - 限制在 [min_delay, max_delay] 之间
         - 加入随机波动
         
         Args:
@@ -119,14 +129,14 @@ class MessageStreamer:
         Returns:
             float: 延迟时间（秒）
         """
-        # 基础延迟：每个字符0.1秒
-        base_delay = len(sentence) * MessageStreamer.TIME_PER_CHAR
+        # 基础延迟：按配置的每个字符时间计算
+        base_delay = len(sentence) * self.time_per_char
         
         # 限制延迟范围
-        delay = max(MessageStreamer.MIN_DELAY, min(base_delay, MessageStreamer.MAX_DELAY))
+        delay = max(self.min_delay, min(base_delay, self.max_delay))
         
-        # 加入随机波动（±RANDOM_RANGE秒）
-        random_offset = random.uniform(-MessageStreamer.RANDOM_RANGE, MessageStreamer.RANDOM_RANGE)
+        # 加入随机波动（±random_range秒）
+        random_offset = random.uniform(-self.random_range, self.random_range)
         final_delay = delay + random_offset
         
         # 确保延迟不为负数

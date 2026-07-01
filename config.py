@@ -70,3 +70,16 @@ REFINE_MINUTE = int(os.environ.get("REFINE_MINUTE", "0"))
 # ===== 聊天系统配置 =====
 # 默认Skill名称
 DEFAULT_SKILL_NAME = os.environ.get("DEFAULT_SKILL_NAME", "songong")
+
+# ===== 消息流式输出配置 =====
+# 每个字符的平均打字时间（秒）
+MESSAGE_TIME_PER_CHAR = float(os.environ.get("MESSAGE_TIME_PER_CHAR", "0.1"))
+
+# 每条消息的最小延迟时间（秒）
+MESSAGE_MIN_DELAY = float(os.environ.get("MESSAGE_MIN_DELAY", "0.5"))
+
+# 每条消息的最大延迟时间（秒）
+MESSAGE_MAX_DELAY = float(os.environ.get("MESSAGE_MAX_DELAY", "5.0"))
+
+# 随机波动范围（秒）
+MESSAGE_RANDOM_RANGE = float(os.environ.get("MESSAGE_RANDOM_RANGE", "0.3"))
