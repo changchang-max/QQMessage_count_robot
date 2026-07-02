@@ -18,18 +18,21 @@ from .logger import get_logger
 class ChatManager:
     """聊天业务管理器"""
     
-    def __init__(self, env_config: Optional[EnvConfig] = None):
+    def __init__(self, env_config: Optional[EnvConfig] = None, 
+                 use_session_mode: bool = True):
         """
         初始化ChatManager
         
         Args:
             env_config: 环境配置实例，如果为None则自动加载
+            use_session_mode: 是否使用会话模式（为每个用户创建独立线程）
         """
         if env_config is None:
             env_config = EnvConfig.load()
         
         self.env_config = env_config
         self.logger = get_logger()
+        self.use_session_mode = use_session_mode
         
         # 初始化各个模块
         self.skill_loader = SkillLoader(env_config.SKILLS_DIR)
@@ -39,14 +42,16 @@ class ChatManager:
         self.agent_pool = AgentPool(
             self.skill_loader,
             self.memory_manager,
-            env_config
+            env_config,
+            use_session_mode=use_session_mode
         )
         
         # 定时任务相关
         self._refine_scheduler_task: Optional[asyncio.Task] = None
         self.on_heartbeat_reset: Optional[Callable] = None
         
-        self.logger.info("ChatManager初始化完成")
+        mode_str = "会话模式（独立线程）" if use_session_mode else "传统模式"
+        self.logger.info(f"ChatManager初始化完成 [{mode_str}]")
     
     async def handle_private_message(self, user_qq: int,
                                      message: str,
@@ -255,11 +260,35 @@ class ChatManager:
         Returns:
             dict: 统计信息
         """
-        return {
+        stats = {
             "active_agents": self.agent_pool.get_active_agents_count(),
             "refine_scheduler_running": self._refine_scheduler_task is not None
                                         and not self._refine_scheduler_task.done(),
+            "use_session_mode": self.use_session_mode,
         }
+        
+        # 如果使用会话模式，添加会话详情
+        if self.use_session_mode:
+            stats["sessions"] = self.agent_pool.get_active_agents_info()
+        
+        return stats
+    
+    def shutdown(self) -> None:
+        """
+        关闭ChatManager，清理所有资源
+        
+        在程序退出时调用
+        """
+        self.logger.info("正在关闭ChatManager...")
+        
+        # 关闭Agent池
+        self.agent_pool.shutdown()
+        
+        # 停止定时任务
+        if self._refine_scheduler_task:
+            self._refine_scheduler_task.cancel()
+        
+        self.logger.info("ChatManager已关闭")
 
 
 class LLMClient:

@@ -47,6 +47,9 @@ class EnvConfig:
     CASUAL_HOURS_MODE: str
     NIGHT_HOURS_MODE: str
     
+    # 会话管理配置
+    SESSION_TIMEOUT_SECONDS: int  # 用户无活动多少秒后关闭会话（默认180秒=3分钟）
+    
     def __init__(self):
         """初始化配置"""
         # 加载 environment.env
@@ -92,6 +95,9 @@ class EnvConfig:
         self.WORK_HOURS_MODE = os.environ.get("WORK_HOURS_MODE", "strict").lower()
         self.CASUAL_HOURS_MODE = os.environ.get("CASUAL_HOURS_MODE", "normal").lower()
         self.NIGHT_HOURS_MODE = os.environ.get("NIGHT_HOURS_MODE", "relaxed").lower()
+        
+        # 会话管理配置
+        self.SESSION_TIMEOUT_SECONDS = int(os.environ.get("SESSION_TIMEOUT_SECONDS", "180"))
     
     def validate(self) -> bool:
         """

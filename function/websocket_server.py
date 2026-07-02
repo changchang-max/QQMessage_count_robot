@@ -22,7 +22,8 @@ except ImportError:
     HAS_CONFIG = False
 
 class WebSocketServer:
-    def __init__(self, host: str = None, port: int = None, token: str = None):
+    def __init__(self, host: str = None, port: int = None, token: str = None,
+                 use_session_mode: bool = True):
         # 使用配置文件或默认值
         if HAS_CONFIG:
             self.host = host or config.WS_HOST
@@ -33,6 +34,7 @@ class WebSocketServer:
             self.port = port or 9001
             self.token = token or "napcat_token_070421"
         
+        self.use_session_mode = use_session_mode
         self.heartbeat = HeartbeatMonitor()
         self.heartbeat.on_send_alert = self._heartbeat_send_alert
         self.heartbeat.on_send_email = self._heartbeat_send_email
@@ -71,11 +73,12 @@ class WebSocketServer:
         # 初始化聊天管理器
         try:
             print("[WebSocketServer] 开始初始化ChatManager...")
-            self.chat_manager = ChatManager()
+            self.chat_manager = ChatManager(use_session_mode=self.use_session_mode)
             # 连接心跳重置回调
             self.chat_manager.on_heartbeat_reset = self.heartbeat.notify
-            print("[WebSocketServer] ChatManager初始化成功 [OK]")
-            self.logger.info("ChatManager初始化成功")
+            mode_str = "会话模式（独立线程）" if self.use_session_mode else "传统模式"
+            print(f"[WebSocketServer] ChatManager初始化成功 [OK] [{mode_str}]")
+            self.logger.info(f"ChatManager初始化成功 [{mode_str}]")
         except Exception as e:
             print(f"[WebSocketServer] ChatManager初始化失败 [ERROR]: {type(e).__name__}: {e}")
             import traceback
@@ -409,8 +412,10 @@ class WebSocketServer:
             self.port
         )
         
+        mode_str = "会话模式（独立线程，3分钟超时）" if self.use_session_mode else "传统模式"
         self.logger.info(f"服务器已启动，监听 {self.host}:{self.port}")
         self.logger.info(f"Token: {self.token}")
+        self.logger.info(f"运行模式: {mode_str}")
         self.logger.info("心跳监控已启动，等待连接...")
         
         # 启动定时提纯任务
@@ -435,11 +440,31 @@ class WebSocketServer:
             self.logger.error(f"服务器运行异常: {e}")
         finally:
             # 清理资源
-            if self.chat_manager:
-                try:
-                    asyncio.run(self.chat_manager.stop_refine_scheduler())
-                except:
-                    pass
-            
+            self._cleanup()
+    
+    def _cleanup(self):
+        """清理所有资源"""
+        self.logger.info("正在清理资源...")
+        
+        # 关闭聊天管理器（包括所有会话）
+        if self.chat_manager:
+            try:
+                self.chat_manager.shutdown()
+            except Exception as e:
+                self.logger.error(f"关闭ChatManager失败: {e}")
+        
+        # 停止定时提纯任务
+        if self.chat_manager:
+            try:
+                asyncio.run(self.chat_manager.stop_refine_scheduler())
+            except Exception as e:
+                self.logger.error(f"停止定时提纯任务失败: {e}")
+        
+        # 停止心跳监控
+        try:
             asyncio.run(self.heartbeat.stop())
-            self.logger.info("服务器已停止")
+        except Exception as e:
+            self.logger.error(f"停止心跳监控失败: {e}")
+        
+        self.logger.info("资源清理完成")
+        self.logger.info("服务器已停止")

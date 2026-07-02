@@ -2,6 +2,7 @@
 Agent对象池管理模块
 使用LangChain创建和管理Agent对象
 支持通过 Prompt 层面的提示词限制回复长度
+支持基于线程的用户会话隔离（推荐）或传统的共享池模式
 """
 
 from typing import Dict, Optional
@@ -12,14 +13,16 @@ from .skill_loader import SkillLoader
 from .memory_manager import MemoryManager
 from .env_config import EnvConfig
 from .prompt_limiter import PromptResponseMode
+from .user_session_manager import UserSessionManager
 
 
 class AgentPool:
-    """Agent对象池类"""
+    """Agent对象池类（支持会话模式和传统模式）"""
     
     def __init__(self, skill_loader: SkillLoader,
                  memory_manager: MemoryManager,
-                 env_config: EnvConfig):
+                 env_config: EnvConfig,
+                 use_session_mode: bool = True):
         """
         初始化Agent对象池
         
@@ -27,12 +30,29 @@ class AgentPool:
             skill_loader: Skill加载器实例
             memory_manager: 记忆管理器实例
             env_config: 环境配置实例
+            use_session_mode: 是否使用会话模式（独立线程）
         """
-        self.agents = {}  # {user_qq: agent_instance}
         self.skill_loader = skill_loader
         self.memory_manager = memory_manager
         self.env_config = env_config
         self.logger = get_logger()
+        self.use_session_mode = use_session_mode
+        
+        # 传统模式的Agent缓存
+        self.agents = {}  # {user_qq: agent_instance}
+        
+        # 会话模式的管理器
+        self.session_manager: Optional[UserSessionManager] = None
+        
+        if self.use_session_mode:
+            self.session_manager = UserSessionManager(
+                skill_loader=skill_loader,
+                memory_manager=memory_manager,
+                env_config=env_config
+            )
+            self.logger.info("AgentPool初始化完成 [会话模式: 启用]")
+        else:
+            self.logger.info("AgentPool初始化完成 [传统模式]")
         
         # 从配置文件初始化回复模式
         try:
@@ -202,9 +222,11 @@ class AgentPool:
         """
         获取Agent回复（异步）
         
+        根据模式选择使用会话管理器或传统方式
+        
         流程:
-        1. 获取或创建Agent
-        2. 使用Agent生成回复
+        1. 如果使用会话模式，通过SessionManager获取回复
+        2. 否则使用传统的Agent池方式
         3. 如果生成失败，返回通用回复
         
         Args:
@@ -216,13 +238,19 @@ class AgentPool:
             str: Agent生成的回复
         """
         try:
-            # 获取或创建Agent
-            agent = self.get_or_create_agent(user_qq, skill_name)
-            
-            # 生成回复
-            response = await agent.generate_response(user_message)
-            
-            return response
+            if self.use_session_mode and self.session_manager:
+                # 会话模式：使用独立线程的会话管理器
+                response = await self.session_manager.get_response(
+                    user_qq=user_qq,
+                    user_message=user_message,
+                    skill_name=skill_name
+                )
+                return response
+            else:
+                # 传统模式：使用共享的Agent池
+                agent = self.get_or_create_agent(user_qq, skill_name)
+                response = await agent.generate_response(user_message)
+                return response
         
         except Exception as e:
             self.logger.error(f"生成回复失败 [{user_qq}]: {e}")
@@ -241,22 +269,27 @@ class AgentPool:
             skill_name: skill名称
         """
         try:
-            if user_qq not in self.agents:
-                # Agent不在缓存中，无需更新
-                return
-            
-            # 重新构建system_prompt
-            user_memory_context = self.memory_manager.get_user_memory_context(user_qq)
-            system_prompt = self.skill_loader.get_langchain_system_message(
-                skill_name,
-                user_memory_context
-            )
-            
-            # 更新Agent的system_prompt
-            agent = self.agents[user_qq]
-            agent.system_prompt = system_prompt
-            
-            self.logger.debug(f"已更新Agent记忆 [{user_qq}]")
+            if self.use_session_mode and self.session_manager:
+                # 会话模式：通知会话管理器更新记忆
+                self.session_manager.update_session_memory(user_qq, skill_name)
+            else:
+                # 传统模式：直接更新Agent的system_prompt
+                if user_qq not in self.agents:
+                    # Agent不在缓存中，无需更新
+                    return
+                
+                # 重新构建system_prompt
+                user_memory_context = self.memory_manager.get_user_memory_context(user_qq)
+                system_prompt = self.skill_loader.get_langchain_system_message(
+                    skill_name,
+                    user_memory_context
+                )
+                
+                # 更新Agent的system_prompt
+                agent = self.agents[user_qq]
+                agent.system_prompt = system_prompt
+                
+                self.logger.debug(f"已更新Agent记忆 [{user_qq}]")
         
         except Exception as e:
             self.logger.error(f"更新Agent记忆失败 [{user_qq}]: {e}")
@@ -268,9 +301,14 @@ class AgentPool:
         Args:
             user_qq: 用户QQ号
         """
-        if user_qq in self.agents:
-            del self.agents[user_qq]
-            self.logger.info(f"已清除Agent [{user_qq}]")
+        if self.use_session_mode and self.session_manager:
+            # 会话模式：关闭用户会话
+            self.session_manager.close_session(user_qq)
+        else:
+            # 传统模式：删除Agent缓存
+            if user_qq in self.agents:
+                del self.agents[user_qq]
+                self.logger.info(f"已清除Agent [{user_qq}]")
     
     def get_active_agents_count(self) -> int:
         """
@@ -279,7 +317,10 @@ class AgentPool:
         Returns:
             int: 活跃Agent数量
         """
-        return len(self.agents)
+        if self.use_session_mode and self.session_manager:
+            return self.session_manager.get_active_sessions_count()
+        else:
+            return len(self.agents)
     
     def get_active_agents_info(self) -> Dict:
         """
@@ -288,12 +329,15 @@ class AgentPool:
         Returns:
             Dict: {user_qq: {...}}
         """
-        return {
-            user_qq: {
-                "user_qq": user_qq,
+        if self.use_session_mode and self.session_manager:
+            return self.session_manager.get_sessions_info()
+        else:
+            return {
+                user_qq: {
+                    "user_qq": user_qq,
+                }
+                for user_qq in self.agents.keys()
             }
-            for user_qq in self.agents.keys()
-        }
     
     def set_response_mode(self, mode: PromptResponseMode) -> None:
         """
@@ -324,10 +368,15 @@ class AgentPool:
         # 设置 Skill Loader 的回复模式
         self.skill_loader.set_response_mode(mode)
         
-        # 清空 Agent 缓存，使用新的 Prompt 重新创建
-        self.agents.clear()
-        
-        self.logger.info(f"回复模式已设置为: {mode.value}（所有Agent缓存已清空，将使用新Prompt重建）")
+        # 清空缓存，使用新的 Prompt 重新创建
+        if self.use_session_mode and self.session_manager:
+            # 会话模式：关闭所有会话（会在下次消息时重新创建）
+            self.session_manager.close_all()
+            self.logger.info(f"回复模式已设置为: {mode.value}（所有会话已关闭，将使用新Prompt重建）")
+        else:
+            # 传统模式：清空Agent缓存
+            self.agents.clear()
+            self.logger.info(f"回复模式已设置为: {mode.value}（所有Agent缓存已清空，将使用新Prompt重建）")
     
     def get_response_mode_info(self) -> Dict:
         """
@@ -404,12 +453,35 @@ class AgentPool:
             agent_pool.clear_agent_cache(2774118934)  # 清除特定用户的Agent缓存
             agent_pool.clear_agent_cache()  # 清除所有Agent缓存
         """
-        if user_qq is None:
-            self.agents.clear()
-            self.logger.info("已清除所有Agent缓存")
-        else:
-            if user_qq in self.agents:
-                del self.agents[user_qq]
-                self.logger.info(f"已清除Agent缓存: {user_qq}")
+        if self.use_session_mode and self.session_manager:
+            # 会话模式
+            if user_qq is None:
+                self.session_manager.close_all()
+                self.logger.info("已清除所有会话缓存")
             else:
-                self.logger.warning(f"缓存中不存在用户: {user_qq}")
+                self.session_manager.close_session(user_qq)
+                self.logger.info(f"已清除会话缓存: {user_qq}")
+        else:
+            # 传统模式
+            if user_qq is None:
+                self.agents.clear()
+                self.logger.info("已清除所有Agent缓存")
+            else:
+                if user_qq in self.agents:
+                    del self.agents[user_qq]
+                    self.logger.info(f"已清除Agent缓存: {user_qq}")
+                else:
+                    self.logger.warning(f"缓存中不存在用户: {user_qq}")
+    
+    def shutdown(self) -> None:
+        """
+        关闭AgentPool，清理所有资源
+        
+        在程序退出时调用
+        """
+        if self.use_session_mode and self.session_manager:
+            self.session_manager.close_all()
+            self.logger.info("AgentPool已关闭（所有会话已清理）")
+        else:
+            self.agents.clear()
+            self.logger.info("AgentPool已关闭（所有Agent已清除）")
