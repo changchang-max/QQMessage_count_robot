@@ -5,9 +5,11 @@
 这是一个基于 LangChain 和 Agnes LLM 的 QQ 机器人聊天系统，支持：
 - 🤖 **AI驱动的私聊回复** - 使用LangChain + Agnes-2.0-flash模型
 - 💾 **智能记忆管理** - 每日对话存储和自动提纯
-- 💓 **心跳监控** - 监测机器人在线状态，超时告警
+- 💓 **心跳监控** - 独立线程监测机器人在线状态，超时告警（[技术细节](HEARTBEAT_FIX_README.md)）
 - 🔌 **NapCat集成** - 通过WebSocket连接QQ
 - 📦 **消息批处理** - 智能合并连续消息，减少API调用，提升对话质量（[详细说明](MESSAGE_BATCHER_GUIDE.md)）
+- 👥 **好友申请自动处理** - 支持黑白名单、自动通过/拒绝
+- 🔄 **提示词规则系统** - 动态调整回复风格和长度（[详细文档](docs/PROMPT_RULES_GUIDE.md)）
 
 ## 📚 文档导航
 
@@ -19,6 +21,14 @@
 - [🏗️ 项目结构](#️-项目结构) - 项目组织方式
 - [🔧 核心模块功能说明](#-核心模块功能说明) - 各模块职责和功能
 - [💬 使用示例](#-使用示例) - 消息处理流程演示
+
+**专题文档**
+- [📦 消息批处理系统](MESSAGE_BATCHER_GUIDE.md) - 完整使用指南
+- [📦 消息批处理快速参考](MESSAGE_BATCHER_QUICK_REF.md) - 配置速查
+- [💓 心跳机制技术细节](HEARTBEAT_FIX_README.md) - 独立线程实现说明
+- [📝 提示词规则系统](docs/PROMPT_RULES_GUIDE.md) - 完整文档
+- [📝 提示词规则快速参考](docs/PROMPT_RULES_QUICK_REFERENCE.md) - 配置速查
+- [📝 提示词规则总结](PROMPT_RULES_SUMMARY.md) - 5分钟快速了解
 
 **运维与故障排查**
 - [📊 监控和调试](#-监控和调试) - 日志查看、测试运行
@@ -49,8 +59,11 @@ QQMessage_count_robot/
 │   ├── memory_manager.py           # 记忆管理（保存/加载对话记录）
 │   ├── message_batcher.py          # 消息批处理器（合并连续消息）
 │   ├── message_streamer.py         # 消息流式输出（模拟打字延迟）
+│   ├── prompt_limiter.py           # 提示词层面回复限制
+│   ├── prompt_rules_manager.py     # 提示词规则管理器
+│   ├── friend_request_handler.py   # 好友申请处理器
 │   ├── env_config.py               # 环境配置管理
-│   ├── heartbeat.py                # 心跳监控模块
+│   ├── heartbeat.py                # 心跳监控模块（独立线程）
 │   ├── logger.py                   # 日志系统
 │   ├── email_sender.py             # 邮件告警
 │   └── utils.py                    # 工具函数
@@ -68,12 +81,25 @@ QQMessage_count_robot/
 │       ├── SKILL.md                 # 性格定义和规则
 │       ├── persona.md               # 人物设定
 │       ├── memory.md                # 关系记忆
+│       ├── prompt_rules.json        # 提示词规则配置
 │       └── meta.json                # 元数据
 │
-├── test_initialization.py           # 组件初始化测试
-├── test_message_flow.py            # 端到端消息流测试
+├── docs/                            # 详细文档目录
+│   ├── INDEX.md                     # 文档索引
+│   ├── PROMPT_RULES_GUIDE.md        # 提示词规则详细指南
+│   └── PROMPT_RULES_QUICK_REFERENCE.md  # 提示词规则快速参考
 │
-└── [文档文件]                        # README等文档
+├── test_message_batcher.py          # 消息批处理测试
+├── test_message_streamer.py         # 消息流式输出测试
+├── test_heartbeat_quick.py          # 心跳机制快速测试
+├── test_heartbeat_threading.py      # 心跳机制完整测试
+│
+└── [文档文件]                        # 各功能模块文档
+    ├── README.md                    # 项目主文档（本文件）
+    ├── MESSAGE_BATCHER_GUIDE.md     # 消息批处理完整指南
+    ├── MESSAGE_BATCHER_QUICK_REF.md # 消息批处理快速参考
+    ├── PROMPT_RULES_SUMMARY.md      # 提示词规则总结
+    └── HEARTBEAT_FIX_README.md      # 心跳机制技术文档
 ```
 
 ---
@@ -179,12 +205,58 @@ QQMessage_count_robot/
 **职责**: 监控机器人活跃状态
 
 **主要功能**:
+- **独立线程运行**：使用单独的Python线程，不受主事件循环阻塞影响
 - 记录最后一次消息时间
-- 定时检查是否超时
-- 发送告警消息到指定群组
-- 发送邮件通知
+- 定时检查是否超时（默认300秒）
+- 发送告警消息到指定群组（通过线程安全的方式）
+- 发送邮件通知（回复超时120秒后）
+- **线程安全**：使用`threading.Lock`保护共享状态
 
-### 8. 日志系统 (`logger.py`)
+**关键特性**:
+- 大模型API调用阻塞时心跳仍能正常工作
+- 邮件告警在独立线程中发送，可靠性高
+- 1秒精度的计时，不受主线程影响
+
+**详细技术文档**: [HEARTBEAT_FIX_README.md](HEARTBEAT_FIX_README.md)
+
+### 8. 消息批处理 (`message_batcher.py`)
+**职责**: 合并用户连续发送的多条消息
+
+**主要功能**:
+- 收集用户在短时间内发送的多条消息
+- 使用定时器检测用户停止发送
+- 合并消息后统一调用大模型
+- 为每个用户独立管理批处理队列
+
+**详细文档**: [MESSAGE_BATCHER_GUIDE.md](MESSAGE_BATCHER_GUIDE.md)
+
+### 9. 消息流式输出 (`message_streamer.py`)
+**职责**: 模拟自然的打字速度发送回复
+
+**主要功能**:
+- 将长回复分句发送
+- 根据句子长度计算延迟
+- 添加随机波动模拟真实打字
+
+### 10. 提示词规则管理 (`prompt_rules_manager.py`)
+**职责**: 动态调整AI回复的风格和长度
+
+**主要功能**:
+- 根据配置文件控制回复句数
+- 支持特殊时期规则（无限制）
+- 词频控制和优化建议
+
+**详细文档**: [docs/PROMPT_RULES_GUIDE.md](docs/PROMPT_RULES_GUIDE.md)
+
+### 11. 好友申请处理 (`friend_request_handler.py`)
+**职责**: 自动处理好友申请
+
+**主要功能**:
+- 自动通过/拒绝好友申请
+- 黑白名单过滤
+- 自定义拒绝消息
+
+### 12. 日志系统 (`logger.py`)
 **职责**: 记录系统运行日志
 
 **主要功能**:
@@ -210,12 +282,16 @@ pip install -r requirements.txt
 Successfully installed langchain-1.3.11 langchain-openai-1.3.3 aiohttp-3.14.1 ...
 ```
 
-#### 步骤2：验证安装
+#### 步骤2：配置环境变量
+复制 `environment.env.example` 为 `environment.env` 并填写配置：
 ```bash
-python test_initialization.py
+cp environment.env.example environment.env
 ```
 
-**预期结果**: 7/7 tests [OK] ✅
+编辑 `environment.env` 文件，至少配置：
+- `AGNES_API_KEY` - Agnes API密钥
+- `NAPCAT_TOKEN` - NapCat连接token
+- 其他配置项（可选）
 
 #### 步骤3：启动机器人
 ```bash
@@ -234,7 +310,8 @@ QQ机器人（心跳监控）启动中...
 启动WebSocket服务器，监听 0.0.0.0:9001
 服务器已启动，监听 0.0.0.0:9001
 Token: napcat_token_070421
-心跳监控已启动，等待连接...
+心跳监控已启动 (独立线程) [interval=300s, reply_timeout=120s]
+等待连接...
 ```
 
 ### 程序运行流程
@@ -248,12 +325,33 @@ Token: napcat_token_070421
     │  ├─ 初始化 SkillLoader
     │  ├─ 初始化 MemoryManager
     │  └─ 初始化 AgentPool
-    ├─ 初始化 HeartbeatMonitor
+    ├─ 初始化 MessageBatcher
+    ├─ 初始化 MessageStreamer
+    ├─ 初始化 FriendRequestHandler
+    ├─ 初始化 HeartbeatMonitor（独立线程）
     └─ 启动定时提纯任务
     ↓
 监听 WebSocket 连接 (0.0.0.0:9001)
     ↓
 等待 NapCat 连接...
+```
+
+### 测试验证
+
+运行测试脚本验证功能：
+
+```bash
+# 测试消息批处理
+python test_message_batcher.py
+
+# 测试消息流式输出
+python test_message_streamer.py
+
+# 测试心跳机制（快速）
+python test_heartbeat_quick.py
+
+# 测试心跳机制（完整，含阻塞测试）
+python test_heartbeat_threading.py
 ```
 
 ---
@@ -307,6 +405,12 @@ NAPCAT_TOKEN=napcat_token_070421
 
 #### 心跳监控配置
 ```env
+# 心跳间隔（秒）- 多久未收到消息时触发告警
+HEARTBEAT_INTERVAL=300
+
+# 回复超时（秒）- 发送告警后多久未收到回复时发送邮件
+HEARTBEAT_REPLY_TIMEOUT=120
+
 # 心跳检测目标群组ID
 HEARTBEAT_GROUP_ID=860456819
 
@@ -314,8 +418,14 @@ HEARTBEAT_GROUP_ID=860456819
 HEARTBEAT_TARGET_QQ=3889676766
 
 # 心跳告警消息内容
-HEARTBEAT_SEND_MESSAGE=/几点了
+HEARTBEAT_SEND_MESSAGE=心跳告警: 机器人超过5分钟未收到消息，请回复以确认正常运行。
 ```
+
+**心跳机制说明**:
+- 心跳监控运行在独立线程中，不受大模型调用阻塞影响
+- 当超过`HEARTBEAT_INTERVAL`秒未收到消息时，发送告警到指定群组
+- 如果告警后`HEARTBEAT_REPLY_TIMEOUT`秒内未收到目标用户回复，发送邮件通知
+- 详细技术文档：[HEARTBEAT_FIX_README.md](HEARTBEAT_FIX_README.md)
 
 #### 邮件告警配置
 ```env
@@ -333,6 +443,62 @@ QQ_EMAIL_AUTH_CODE=换成自己的邮箱授权码
 ```env
 # 默认使用的skill名称
 DEFAULT_SKILL_NAME=songong
+```
+
+#### 消息批处理配置
+```env
+# 消息批处理等待时间（秒）- 用户停止发送消息后等待多久才调用大模型
+MESSAGE_BATCH_WAIT_TIME=3.0
+```
+详细说明：[MESSAGE_BATCHER_GUIDE.md](MESSAGE_BATCHER_GUIDE.md)
+
+#### 消息流式输出配置
+```env
+# 每个字符的平均打字时间（秒）
+MESSAGE_TIME_PER_CHAR=0.1
+
+# 每条消息的最小延迟时间（秒）
+MESSAGE_MIN_DELAY=0.5
+
+# 每条消息的最大延迟时间（秒）
+MESSAGE_MAX_DELAY=5.0
+
+# 随机波动范围（秒）
+MESSAGE_RANDOM_RANGE=0.3
+```
+
+#### 提示词规则配置
+```env
+# 回复模式: normal（1-3句）/ relaxed（1-5句）/ strict（1句）
+RESPONSE_MODE=normal
+
+# 是否启用动态模式调整（根据时间自动切换）
+ENABLE_DYNAMIC_MODE=false
+
+# 动态模式配置 - 工作时间模式（9-17点）
+WORK_HOURS_MODE=strict
+
+# 动态模式配置 - 休闲时间模式（18-23点）
+CASUAL_HOURS_MODE=normal
+
+# 动态模式配置 - 晚夜时间模式（0-8点）
+NIGHT_HOURS_MODE=relaxed
+```
+详细说明：[PROMPT_RULES_SUMMARY.md](PROMPT_RULES_SUMMARY.md)
+
+#### 好友申请配置
+```env
+# 是否自动通过好友申请
+AUTO_ACCEPT_FRIEND=true
+
+# 好友申请黑名单（QQ号，逗号分隔）
+FRIEND_BLACKLIST=
+
+# 好友申请白名单（QQ号，逗号分隔，为空表示不限制）
+FRIEND_WHITELIST=
+
+# 拒绝好友申请时的回复消息（为空则不回复）
+FRIEND_REJECT_MESSAGE=
 ```
 
 ### config.py 中的配置
@@ -453,11 +619,17 @@ type data\messages\1234567890\2026-06-29.md
 ### 运行测试
 
 ```bash
-# 测试所有组件初始化
-python test_initialization.py
+# 测试消息批处理
+python test_message_batcher.py
 
-# 测试端到端消息处理
-python test_message_flow.py
+# 测试消息流式输出
+python test_message_streamer.py
+
+# 测试心跳机制（快速）
+python test_heartbeat_quick.py
+
+# 测试心跳机制（完整，含阻塞测试）
+python test_heartbeat_threading.py
 ```
 
 ### 常见问题排查
@@ -469,6 +641,8 @@ python test_message_flow.py
 | **机器人无响应** | 检查 NapCat 是否连接，查看日志中的错误信息 |
 | **文件保存失败** | 确保 `data/messages/` 目录存在且有写权限 |
 | **控制台输出乱码** | Windows系统的编码问题，不影响实际功能 |
+| **心跳邮件未发送** | 检查邮箱配置、QQ邮箱授权码，查看 [HEARTBEAT_FIX_README.md](HEARTBEAT_FIX_README.md) |
+| **消息未合并** | 检查 MESSAGE_BATCH_WAIT_TIME 配置，查看 [MESSAGE_BATCHER_GUIDE.md](MESSAGE_BATCHER_GUIDE.md) |
 
 ---
 
@@ -564,9 +738,13 @@ python main.py
 # 安装依赖
 pip install -r requirements.txt
 
+# 配置环境变量
+cp environment.env.example environment.env
+# 然后编辑 environment.env 填写配置
+
 # 运行测试
-python test_initialization.py
-python test_message_flow.py
+python test_message_batcher.py
+python test_heartbeat_quick.py
 
 # 启动机器人
 python main.py
@@ -577,9 +755,27 @@ Ctrl + C
 
 ---
 
+## 📚 相关文档
+
+### 核心功能文档
+- [消息批处理完整指南](MESSAGE_BATCHER_GUIDE.md)
+- [消息批处理快速参考](MESSAGE_BATCHER_QUICK_REF.md)
+- [心跳机制技术文档](HEARTBEAT_FIX_README.md)
+
+### 提示词规则系统
+- [提示词规则详细指南](docs/PROMPT_RULES_GUIDE.md)
+- [提示词规则快速参考](docs/PROMPT_RULES_QUICK_REFERENCE.md)
+- [提示词规则总结](PROMPT_RULES_SUMMARY.md)
+
+### 文档索引
+- [docs 目录索引](docs/INDEX.md)
+
+---
+
 ## 📄 许可证
 
 内部项目 - 2026
 
-**最后更新**: 2026-06-29  
-**状态**: ✅ 正式运行中
+**最后更新**: 2026-07-02  
+**状态**: ✅ 正式运行中  
+**最近更新**: 心跳机制独立线程优化，清理过时文档

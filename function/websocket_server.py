@@ -348,7 +348,12 @@ class WebSocketServer:
         return ""
     
     def _heartbeat_send_alert(self):
-        """发送心跳告警消息"""
+        """
+        发送心跳告警消息
+        
+        注意：此方法在心跳监控的独立线程中调用
+        需要线程安全地向WebSocket发送消息
+        """
         group_id = int(config.HEARTBEAT_GROUP_ID) if HAS_CONFIG and config.HEARTBEAT_GROUP_ID else 0
         target_qq = int(config.HEARTBEAT_TARGET_QQ) if HAS_CONFIG and config.HEARTBEAT_TARGET_QQ else 0
         send_message = config.HEARTBEAT_SEND_MESSAGE if HAS_CONFIG else "心跳告警"
@@ -360,13 +365,24 @@ class WebSocketServer:
         message = f"{send_message}"
         ws = self._current_websocket
         
-        if ws:
+        if ws and hasattr(self, '_main_loop'):
             action = {
                 "action": "send_group_msg",
                 "params": {"group_id": group_id, "message": f"[CQ:at,qq={target_qq}] {message}"},
             }
-            asyncio.create_task(ws.send(json.dumps(action, ensure_ascii=False)))
-            self.logger.info(f"心跳告警已发送 [群:{group_id} QQ:{target_qq}]")
+            
+            # 使用run_coroutine_threadsafe确保线程安全
+            # 从独立线程向主事件循环提交任务
+            try:
+                asyncio.run_coroutine_threadsafe(
+                    ws.send(json.dumps(action, ensure_ascii=False)),
+                    self._main_loop
+                )
+                self.logger.info(f"心跳告警已发送 [群:{group_id} QQ:{target_qq}]")
+            except Exception as e:
+                self.logger.error(f"发送心跳告警失败: {e}")
+        else:
+            self.logger.warning("心跳告警: WebSocket未连接或事件循环未初始化，无法发送消息")
         
         return (group_id, target_qq, message)
 
@@ -383,6 +399,9 @@ class WebSocketServer:
     async def start(self):
         """启动WebSocket服务器"""
         self.logger.info(f"启动WebSocket服务器，监听 {self.host}:{self.port}")
+        
+        # 保存主事件循环引用，供独立线程使用
+        self._main_loop = asyncio.get_event_loop()
         
         server = await websockets.serve(
             self.handler,
@@ -401,6 +420,7 @@ class WebSocketServer:
             except Exception as e:
                 self.logger.error(f"启动定时提纯任务失败: {e}")
 
+        # 启动心跳监控（独立线程）
         await self.heartbeat.start()
         
         await server.wait_closed()
